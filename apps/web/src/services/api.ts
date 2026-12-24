@@ -1,4 +1,17 @@
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') || 'http://localhost:3333';
+// Resolve a URL base da API:
+// 1. VITE_API_URL (produção/deploy) sempre tem prioridade.
+// 2. Sem VITE_API_URL, usa o mesmo host pelo qual o app foi aberto (ex.: http://192.168.x.x:5173 no celular),
+//    apontando para a porta 3333 — assim "localhost" não aponta para o próprio smartphone.
+function resolveApiBase(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:3333`;
+  }
+  return 'http://localhost:3333';
+}
+
+const API_BASE = resolveApiBase();
 
 const ACCESS_TOKEN_KEY = 'sos_igreja_access_token';
 const REFRESH_TOKEN_KEY = 'sos_igreja_refresh_token';

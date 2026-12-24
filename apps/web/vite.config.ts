@@ -54,6 +54,7 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
+              url.pathname.startsWith('/api/') ||
               url.pathname.startsWith('/auth') ||
               url.pathname.startsWith('/sync') ||
               url.pathname.startsWith('/occurrences') ||
