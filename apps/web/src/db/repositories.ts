@@ -170,9 +170,17 @@ export async function updateOccurrenceLocal(
       const isAuth = profile?.mode === 'authenticated' && Boolean(profile.activeChurchId);
       const baseVersion = existing.version;
 
+      const textChanged =
+        (patch.description !== undefined && patch.description !== existing.description) ||
+        (patch.resolutionSummary !== undefined &&
+          (patch.resolutionSummary ?? null) !== (existing.resolutionSummary ?? null));
       const updated: LocalOccurrence = {
         ...existing,
         ...patch,
+        // Texto original alterado: a versão aprimorada por IA fica desatualizada (igual ao servidor).
+        ...(textChanged
+          ? { aiRewrittenDescription: null, aiRewrittenSolution: null, aiRewrittenAt: null, aiModel: null }
+          : {}),
         version: existing.version + 1,
         syncStatus: isAuth ? 'pending' : existing.syncStatus,
         updatedAt: now,

@@ -65,6 +65,9 @@ const envSchema = z.object({
     .transform((v) => (v === undefined || v === '' ? undefined : v === 'true' || v === '1')),
   SMTP_USER: z.string().optional().default(''),
   SMTP_PASS: z.string().optional().default(''),
+  // Assistente de IA (Google Gemini — plano gratuito)
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().optional().default('gemini-3.5-flash-lite'),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -15,6 +15,19 @@ import {
 } from '../db/schema.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
 
+
+/** Se o texto original (descrição ou solução) mudar, a versão aprimorada por IA fica desatualizada e é descartada. */
+function staleRewriteReset(
+  existing: { description: string; resolutionSummary: string | null },
+  input: { description?: string; resolutionSummary?: string | null },
+): Record<string, null> {
+  const descChanged = input.description !== undefined && input.description !== existing.description;
+  const solChanged =
+    input.resolutionSummary !== undefined && (input.resolutionSummary ?? null) !== (existing.resolutionSummary ?? null);
+  if (!descChanged && !solChanged) return {};
+  return { aiRewrittenDescription: null, aiRewrittenSolution: null, aiRewrittenAt: null, aiModel: null };
+}
+
 export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseConnection): void {
   const { db } = conn;
 
@@ -70,6 +83,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
         createdAt: o.createdAt.toISOString(),
         updatedAt: o.updatedAt.toISOString(),
         deletedAt: o.deletedAt ? o.deletedAt.toISOString() : null,
+        aiRewrittenAt: o.aiRewrittenAt ? o.aiRewrittenAt.toISOString() : null,
       })),
       pagination: { limit, offset, count: rows.length },
     };
@@ -168,6 +182,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
         occurredAt: occ.occurredAt.toISOString(),
         createdAt: occ.createdAt.toISOString(),
         updatedAt: occ.updatedAt.toISOString(),
+        aiRewrittenAt: occ.aiRewrittenAt ? occ.aiRewrittenAt.toISOString() : null,
       },
       sessions: sessions.map((s) => ({
         ...s,
@@ -224,6 +239,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.resolutionSummary !== undefined ? { resolutionSummary: input.resolutionSummary } : {}),
+        ...staleRewriteReset(existing, input),
         version: existing.version + 1,
         serverSeq: seq,
         updatedAt: new Date(),

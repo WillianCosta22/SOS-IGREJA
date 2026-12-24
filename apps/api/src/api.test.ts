@@ -7,6 +7,7 @@ import { loadEnv } from './config/env.js';
 import { createDatabaseConnection, runMigrations, type DatabaseConnection } from './db/client.js';
 import { seedBootstrapAdmin, seedCatalog } from './db/seed-lib.js';
 import { getLastCapturedEmailCode } from './services/mailer.js';
+import { setAiFetchForTests } from './services/ai.js';
 import { authEmailTokens, users } from './db/schema.js';
 import { eq } from 'drizzle-orm';
 
@@ -19,10 +20,11 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
   let tokenChurchB = '';
   let churchBId = '';
   let adminToken = '';
+  let env!: ReturnType<typeof loadEnv>;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
-    const env = loadEnv();
+    env = loadEnv();
     conn = await createDatabaseConnection({ usePglite: true, pgliteDataDir: ':memory:' });
     await runMigrations(conn);
     await seedCatalog(conn);
@@ -1009,6 +1011,247 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
         payload: { email, password: 'SenhaNova12345' },
       });
       expect(login.statusCode).toBe(200);
+    });
+  });
+
+  describe('Assistente de IA (Gemini)', () => {
+    const promptsSent: string[] = [];
+    let geminiMode: 'ok' | '429' = 'ok';
+
+    function geminiResponse(payload: unknown): Response {
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const mockFetch = async (url: string, init: RequestInit): Promise<Response> => {
+      const body = JSON.parse(String(init.body)) as {
+        systemInstruction?: { parts: Array<{ text: string }> };
+        contents: Array<{ parts: Array<{ text: string }> }>;
+      };
+      const prompt =
+        (body.systemInstruction?.parts ?? []).map((p) => p.text).join('\n') +
+        '\n' +
+        body.contents.map((c) => c.parts.map((p) => p.text).join('\n')).join('\n');
+      promptsSent.push(prompt);
+      expect(String(url)).not.toContain('key=');
+      expect((init.headers as Record<string, string>)['x-goog-api-key']).toBeTruthy();
+      if (geminiMode === '429') {
+        return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
+      }
+      if (prompt.includes('rewrittenDescription')) {
+        return geminiResponse({
+          rewrittenDescription: 'Descrição reescrita de forma clara pela IA.',
+          rewrittenSolution: prompt.includes('(sem solução registrada)')
+            ? null
+            : 'Solução reescrita passo a passo pela IA.',
+        });
+      }
+      return geminiResponse({
+        summary: 'Provável problema de conexão ou alimentação do microfone.',
+        immediateSteps: ['Verifique o cabo.', 'Teste outra entrada da mesa.', 'Troque a pilha.'],
+        caution: null,
+      });
+    };
+
+    let bOccId = '';
+    let aOccId = '';
+
+    it('prepara histórico das igrejas A e B', async () => {
+      const bOcc = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + tokenChurchB },
+        payload: {
+          churchId: churchBId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          problemId: SEED_IDS.problems.microfoneSemSom,
+          description: 'Microfone sem som no púlpito. Avisar Operador B pelo email operador-b@teste.org ou (71) 98888-7777.',
+          status: 'resolvido',
+          resolutionSummary: 'Trocamos o cabo XLR do microfone e voltou a funcionar na Igreja Beta.',
+        },
+      });
+      expect(bOcc.statusCode).toBe(201);
+      bOccId = bOcc.json().id;
+
+      const aOcc = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          problemId: SEED_IDS.problems.microfoneSemSom,
+          description: 'Microfone sem som durante o louvor',
+          status: 'resolvido',
+          resolutionSummary: 'Reconectamos o receptor do microfone sem fio.',
+        },
+      });
+      expect(aOcc.statusCode).toBe(201);
+      aOccId = aOcc.json().id;
+    });
+
+    it('POST /ai/suggest sem GEMINI_API_KEY degrada com elegância e retorna ocorrências da própria igreja', async () => {
+      env.GEMINI_API_KEY = '';
+      const res = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { churchId: churchAId, sectorId: SEED_IDS.sectors.sonorizacao, description: 'microfone sem som' },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.aiConfigured).toBe(false);
+      expect(body.aiAvailable).toBe(false);
+      expect(body.fallbackReason).toContain('não está configurada');
+      expect(body.relatedOwnOccurrences.length).toBeGreaterThanOrEqual(1);
+      expect(body.relatedOwnOccurrences.every((o: { id: string }) => o.id !== bOccId)).toBe(true);
+
+      const status = await app.inject({ method: 'GET', url: '/ai/status', headers: { authorization: 'Bearer ' + tokenChurchA } });
+      expect(status.statusCode).toBe(200);
+      expect(status.json().enabled).toBe(false);
+
+      const rw = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + aOccId + '/rewrite',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(rw.statusCode).toBe(503);
+      expect(rw.json().error.code).toBe('AI_NOT_CONFIGURED');
+    });
+
+    it('POST /ai/suggest usa histórico próprio + comunidade anonimizada (sem vazar dados de outra igreja)', async () => {
+      env.GEMINI_API_KEY = 'test-gemini-key';
+      setAiFetchForTests(mockFetch);
+      promptsSent.length = 0;
+      const res = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { churchId: churchAId, sectorId: SEED_IDS.sectors.sonorizacao, description: 'microfone sem som no púlpito' },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.aiAvailable).toBe(true);
+      expect(body.immediateSteps).toHaveLength(3);
+      expect(body.basedOnOwnChurchCount).toBeGreaterThanOrEqual(1);
+      expect(body.basedOnCommunityCount).toBeGreaterThanOrEqual(1);
+      expect(promptsSent).toHaveLength(1);
+      const prompt = promptsSent[0]!;
+      expect(prompt).toContain('Reconectamos o receptor');
+      expect(prompt).toContain('cabo XLR');
+      for (const secret of ['Igreja Beta', 'Beta', 'Operador B', 'operador-b@teste.org', '98888', bOccId, churchBId]) {
+        expect(prompt).not.toContain(secret);
+      }
+      expect(JSON.stringify(body)).not.toContain(bOccId);
+      expect(JSON.stringify(body)).not.toContain('Igreja Beta');
+    });
+
+    it('POST /ai/suggest com limite 429 do Gemini degrada sem erro 500', async () => {
+      geminiMode = '429';
+      const res = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { churchId: churchAId, description: 'microfone sem som' },
+      });
+      geminiMode = 'ok';
+      expect(res.statusCode).toBe(200);
+      expect(res.json().aiAvailable).toBe(false);
+      expect(res.json().fallbackReason).toContain('limite');
+    });
+
+    it('POST /ai/suggest bloqueia não membros e solicitações pendentes com 403', async () => {
+      const other = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + tokenChurchB },
+        payload: { churchId: churchAId, description: 'microfone sem som' },
+      });
+      expect(other.statusCode).toBe(403);
+
+      const reg = await registerAndVerify({
+        name: 'Pendente IA',
+        email: 'pendente-ia@teste.org',
+        password: 'Password123!',
+      });
+      const pendingToken = reg.json().accessToken;
+      const join = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchAId + '/join-requests',
+        headers: { authorization: 'Bearer ' + pendingToken },
+        payload: {},
+      });
+      expect(join.statusCode).toBe(201);
+      const pending = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + pendingToken },
+        payload: { churchId: churchAId, description: 'microfone sem som' },
+      });
+      expect(pending.statusCode).toBe(403);
+
+      const anon = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        payload: { churchId: churchAId, description: 'microfone sem som' },
+      });
+      expect(anon.statusCode).toBe(401);
+    });
+
+    it('POST /occurrences/:id/rewrite salva versão IA, preserva originais, sincroniza no pull e bloqueia outra igreja', async () => {
+      setAiFetchForTests(mockFetch);
+      const before = await app.inject({
+        method: 'GET',
+        url: '/occurrences/' + aOccId,
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      const original = before.json().occurrence;
+
+      const forbidden = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + aOccId + '/rewrite',
+        headers: { authorization: 'Bearer ' + tokenChurchB },
+      });
+      expect(forbidden.statusCode).toBe(403);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + aOccId + '/rewrite',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(res.statusCode).toBe(200);
+      const occ = res.json().occurrence;
+      expect(occ.aiRewrittenDescription).toBe('Descrição reescrita de forma clara pela IA.');
+      expect(occ.aiRewrittenSolution).toBe('Solução reescrita passo a passo pela IA.');
+      expect(occ.aiRewrittenAt).toBeTruthy();
+      expect(occ.description).toBe(original.description);
+      expect(occ.resolutionSummary).toBe(original.resolutionSummary);
+      expect(occ.version).toBe(original.version);
+
+      const pull = await app.inject({
+        method: 'GET',
+        url: '/sync/pull?churchId=' + churchAId + '&cursor=' + original.serverSeq + '&limit=100',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(pull.statusCode).toBe(200);
+      const pulled = pull.json().occurrences.find((o: { id: string }) => o.id === aOccId);
+      expect(pulled).toBeDefined();
+      expect(pulled.aiRewrittenDescription).toBe('Descrição reescrita de forma clara pela IA.');
+      expect(pulled.description).toBe(original.description);
+
+      // Editar o texto original descarta a versão IA desatualizada
+      const edit = await app.inject({
+        method: 'PATCH',
+        url: '/occurrences/' + aOccId,
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { description: 'Microfone sem som durante o louvor (revisado)' },
+      });
+      expect(edit.statusCode).toBe(200);
+      expect(edit.json().aiRewrittenDescription).toBeNull();
+      expect(edit.json().description).toBe('Microfone sem som durante o louvor (revisado)');
+      setAiFetchForTests(null);
     });
   });
 });

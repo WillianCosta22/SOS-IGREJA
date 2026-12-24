@@ -320,6 +320,11 @@ export const occurrences = pgTable(
     description: text('description').notNull().default(''),
     status: varchar('status', { length: 30 }).notNull().default('em_andamento'),
     resolutionSummary: text('resolution_summary'),
+    // Versões aprimoradas pela IA (nunca substituem os textos originais acima)
+    aiRewrittenDescription: text('ai_rewritten_description'),
+    aiRewrittenSolution: text('ai_rewritten_solution'),
+    aiRewrittenAt: timestamp('ai_rewritten_at', { withTimezone: true }),
+    aiModel: text('ai_model'),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).defaultNow().notNull(),
     version: integer('version').notNull().default(1),
     serverSeq: bigint('server_seq', { mode: 'number' }).notNull().default(0),

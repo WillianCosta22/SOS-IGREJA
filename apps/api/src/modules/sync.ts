@@ -199,6 +199,11 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
                   ? { resolutionSummary: p.resolutionSummary ? String(p.resolutionSummary) : null }
                   : {}),
                 ...(op.operation === 'delete' ? { deletedAt: new Date() } : {}),
+                ...((p.description !== undefined && String(p.description) !== existing.description) ||
+                (p.resolutionSummary !== undefined &&
+                  (p.resolutionSummary ? String(p.resolutionSummary) : null) !== (existing.resolutionSummary ?? null))
+                  ? { aiRewrittenDescription: null, aiRewrittenSolution: null, aiRewrittenAt: null, aiModel: null }
+                  : {}),
                 version: newVersion,
                 serverSeq: seq,
                 updatedAt: new Date(),
@@ -568,6 +573,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
         createdAt: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
         deletedAt: r.deletedAt ? r.deletedAt.toISOString() : null,
+        aiRewrittenAt: r.aiRewrittenAt ? r.aiRewrittenAt.toISOString() : null,
       })),
       diagnosticSessions: sessRows.map((r) => ({
         ...r,

@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, CalendarClock, Info, Save, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AiSuggestionPanel } from '../components/AiSuggestionPanel';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
 import { createOccurrenceLocal } from '../db/repositories';
@@ -223,6 +224,19 @@ export function NewOccurrencePage() {
               className="w-full p-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
             />
           </div>
+
+          {/* Assistente IA */}
+          <AiSuggestionPanel
+            sectorId={sectorId}
+            title={
+              problemId === '__outro__'
+                ? customProblemTitle
+                : (problems.find((p) => p.id === problemId)?.title ?? '')
+            }
+            description={[equipmentLabel.trim() ? 'Equipamento: ' + equipmentLabel.trim() : '', description]
+              .filter(Boolean)
+              .join('. ')}
+          />
 
           {/* Initial status pills — matching prototype screen 5 part 2 */}
           <div className="space-y-2">

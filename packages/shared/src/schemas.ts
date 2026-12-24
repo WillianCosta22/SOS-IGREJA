@@ -267,6 +267,49 @@ export const updateOccurrenceSchema = z.object({
 });
 export type UpdateOccurrenceInput = z.infer<typeof updateOccurrenceSchema>;
 
+// --- Assistente de IA (Gemini) ---
+export const aiSuggestSchema = z
+  .object({
+    churchId: uuidSchema,
+    sectorId: uuidSchema.nullable().optional(),
+    title: z.string().trim().max(300).nullable().optional(),
+    description: z.string().trim().max(2000).default(''),
+  })
+  .refine((v) => (v.description?.length ?? 0) >= 5 || (v.title?.length ?? 0) >= 5, {
+    message: 'Descreva o problema com pelo menos 5 caracteres para receber sugestões.',
+    path: ['description'],
+  });
+export type AiSuggestInput = z.infer<typeof aiSuggestSchema>;
+
+export interface AiRelatedOccurrence {
+  id: string;
+  title: string;
+  sectorName: string | null;
+  status: string;
+  description: string;
+  resolutionSummary: string | null;
+  occurredAt: string;
+}
+
+export interface AiSuggestionResponse {
+  aiConfigured: boolean;
+  aiAvailable: boolean;
+  fallbackReason: string | null;
+  model: string | null;
+  summary: string;
+  immediateSteps: string[];
+  caution: string | null;
+  basedOnOwnChurchCount: number;
+  basedOnCommunityCount: number;
+  relatedOwnOccurrences: AiRelatedOccurrence[];
+}
+
+export interface AiStatusResponse {
+  enabled: boolean;
+  provider: 'gemini';
+  model: string;
+}
+
 export const diagnosticAnswerInputSchema = z.object({
   id: uuidSchema.optional(),
   stepKey: z.string().min(1).max(80),

@@ -45,6 +45,11 @@ export interface LocalOccurrence {
   description: string;
   status: OccurrenceStatus;
   resolutionSummary: string | null;
+  /** Versões aprimoradas pela IA (os textos originais acima nunca são substituídos). */
+  aiRewrittenDescription?: string | null;
+  aiRewrittenSolution?: string | null;
+  aiRewrittenAt?: string | null;
+  aiModel?: string | null;
   occurredAt: string;
   version: number;
   serverSeq: number;

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { AiOccurrenceTexts } from '../components/AiOccurrenceTexts';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db, isRecordInActiveScope } from '../db/local-db';
@@ -272,13 +273,10 @@ export function OccurrenceDetailPage() {
             </dd>
           </dl>
 
-          {occ.description && (
-            <div className="rounded-xl bg-[#F4F7FB] p-4 space-y-1">
-              <div className="text-xs font-bold text-slate-700">Descrição</div>
-              <p className="text-sm text-slate-700 leading-relaxed">{occ.description}</p>
-            </div>
-          )}
         </section>
+
+        {/* Descrição e resultado (com versão aprimorada por IA e "Ver texto original") */}
+        <AiOccurrenceTexts occ={occ} />
 
         {/* Executed steps — matching prototype screen 6 part 1 & 2 */}
         <section className="space-y-3">
@@ -328,13 +326,6 @@ export function OccurrenceDetailPage() {
           )}
         </section>
 
-        {/* Registered result */}
-        {occ.resolutionSummary && (
-          <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-2">
-            <h2 className="text-base font-bold text-[#0F172A]">Resultado registrado</h2>
-            <p className="text-sm text-slate-700 leading-relaxed">{occ.resolutionSummary}</p>
-          </section>
-        )}
 
         {/* Action buttons — matching prototype screen 6 part 2 */}
         <div className="space-y-2.5 pt-1">

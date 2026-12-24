@@ -1,3 +1,4 @@
+import type { AiStatusResponse, AiSuggestionResponse } from '@sos-igreja/shared';
 // Resolve a URL base da API:
 // 1. VITE_API_URL (produção/deploy) sempre tem prioridade.
 // 2. Sem VITE_API_URL, usa o mesmo host pelo qual o app foi aberto (ex.: http://192.168.x.x:5173 no celular),
@@ -312,4 +313,38 @@ export function getEmailNotVerifiedAddress(err: unknown): string | null {
     return typeof details?.email === 'string' ? details.email : '';
   }
   return null;
+}
+
+// ---------- Assistente de IA (Gemini) ----------
+
+export function getAiStatus(): Promise<AiStatusResponse> {
+  return apiRequest<AiStatusResponse>('/ai/status');
+}
+
+export function requestAiSuggestion(input: {
+  churchId: string;
+  sectorId?: string | null;
+  title?: string | null;
+  description: string;
+}): Promise<AiSuggestionResponse> {
+  return apiRequest<AiSuggestionResponse>('/ai/suggest', {
+    method: 'POST',
+    body: JSON.stringify(input),
+    timeoutMs: 45000,
+  });
+}
+
+export function rewriteOccurrenceWithAi(occurrenceId: string): Promise<{ occurrence: RemoteOccurrenceAiFields & Record<string, unknown> }> {
+  return apiRequest('/occurrences/' + encodeURIComponent(occurrenceId) + '/rewrite', {
+    method: 'POST',
+    timeoutMs: 45000,
+  });
+}
+
+export interface RemoteOccurrenceAiFields {
+  id: string;
+  aiRewrittenDescription?: string | null;
+  aiRewrittenSolution?: string | null;
+  aiRewrittenAt?: string | null;
+  aiModel?: string | null;
 }

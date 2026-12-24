@@ -9,6 +9,7 @@ import { ZodError } from 'zod';
 import type { Env } from './config/env.js';
 import type { DatabaseConnection } from './db/client.js';
 import { registerAdminRoutes } from './modules/admin.js';
+import { registerAiRoutes } from './modules/ai.js';
 import { registerAuthRoutes } from './modules/auth.js';
 import { registerCatalogRoutes } from './modules/catalog.js';
 import { registerChurchRoutes } from './modules/churches.js';
@@ -162,6 +163,7 @@ export async function buildApp(conn: DatabaseConnection, env: Env): Promise<Fast
   registerOccurrenceRoutes(app, conn);
   registerSyncRoutes(app, conn);
   registerAdminRoutes(app, conn);
+  registerAiRoutes(app, conn, env);
 
   return app;
 }
