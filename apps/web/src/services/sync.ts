@@ -1,4 +1,5 @@
 import type {
+  EquipmentCatalogDTO,
   EquipmentDTO,
   ProblemDTO,
   ProcedureDTO,
@@ -65,6 +66,7 @@ async function executeSync(
     const catalogUpdated = options.activeDiagnosticInProgress
       ? false
       : await checkCatalogUpdates(database).catch(() => false);
+    await refreshEquipmentCatalog(database);
     return {
       status: 'unauthenticated',
       pushedCount: 0,
@@ -211,6 +213,7 @@ async function executeSync(
     const catalogUpdated = options.activeDiagnosticInProgress
       ? false
       : await checkCatalogUpdates(database).catch(() => false);
+    await refreshEquipmentCatalog(database);
 
     await database.meta.put({ key: 'lastSyncAt', value: new Date().toISOString() });
 
@@ -329,6 +332,13 @@ async function applyPushResults(
             attempts: MAX_RETRIES,
             lastError: r.error ?? 'Operação rejeitada pelo servidor.',
           });
+          // Operação recusada (ex.: cancelamento sem permissão): restaura a versão do servidor.
+          if (r.serverRecord && item.entityType === 'occurrence' && (r.serverRecord as { id?: string }).id) {
+            await database.occurrences.put({
+              ...(r.serverRecord as unknown as LocalOccurrence),
+              syncStatus: 'synced',
+            });
+          }
         }
       }
     },
@@ -409,4 +419,20 @@ export async function checkCatalogUpdates(database: SosIgrejaDatabase = db): Pro
     },
   );
   return true;
+}
+
+/** Atualiza o catálogo de equipamentos/dispositivos a partir da API (mantém o catálogo local se falhar). */
+export async function refreshEquipmentCatalog(database: SosIgrejaDatabase = db): Promise<boolean> {
+  try {
+    const res = await apiRequest<{ catalog?: EquipmentCatalogDTO[]; data?: EquipmentCatalogDTO[] }>(
+      '/equipment-catalog',
+      { skipAuth: true },
+    );
+    const items = res.catalog ?? res.data ?? [];
+    if (!Array.isArray(items) || items.length === 0) return false;
+    await database.equipmentCatalog.bulkPut(items);
+    return true;
+  } catch {
+    return false;
+  }
 }

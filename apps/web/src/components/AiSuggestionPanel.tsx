@@ -9,10 +9,11 @@ interface AiSuggestionPanelProps {
   sectorId: string;
   title: string;
   description: string;
+  equipmentName?: string | null;
 }
 
 /** Assistente IA — sugestão imediata de solução dentro do formulário de nova ocorrência. */
-export function AiSuggestionPanel({ sectorId, title, description }: AiSuggestionPanelProps) {
+export function AiSuggestionPanel({ sectorId, title, description, equipmentName }: AiSuggestionPanelProps) {
   const { profile, isOnline } = useApp();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +33,7 @@ export function AiSuggestionPanel({ sectorId, title, description }: AiSuggestion
         sectorId: sectorId || null,
         title: title.trim() || null,
         description: description.trim(),
+        equipmentName: equipmentName?.trim() || null,
       });
       setResult(res);
     } catch (err) {

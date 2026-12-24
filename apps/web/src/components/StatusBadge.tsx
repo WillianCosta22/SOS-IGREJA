@@ -5,6 +5,7 @@ import {
 } from '@sos-igreja/shared';
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Clock,
   CloudUpload,
@@ -27,6 +28,7 @@ export function OccurrenceStatusBadge({
     resolvido: 'bg-[#198754] text-white',
     em_acompanhamento: 'bg-[#0A58CA] text-white',
     ajuda_especializada: 'bg-[#475569] text-white',
+    cancelada: 'bg-slate-200 text-slate-700',
   };
 
   const icon = (() => {
@@ -40,6 +42,8 @@ export function OccurrenceStatusBadge({
         return <Clock className="w-3.5 h-3.5" />;
       case 'ajuda_especializada':
         return <AlertCircle className="w-3.5 h-3.5" />;
+      case 'cancelada':
+        return <Ban className="w-3.5 h-3.5" />;
     }
   })();
 

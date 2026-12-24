@@ -14,6 +14,7 @@ export const OCCURRENCE_STATUSES = [
   'resolvido',
   'em_acompanhamento',
   'ajuda_especializada',
+  'cancelada',
 ] as const;
 export type OccurrenceStatus = (typeof OCCURRENCE_STATUSES)[number];
 
@@ -23,7 +24,14 @@ export const OCCURRENCE_STATUS_LABELS: Record<OccurrenceStatus, string> = {
   resolvido: 'Resolvido',
   em_acompanhamento: 'Em acompanhamento',
   ajuda_especializada: 'Ajuda especializada',
+  cancelada: 'Cancelada',
 };
+
+/** Perfis que podem cancelar ocorrências abertas por outras pessoas da mesma igreja. */
+export const OCCURRENCE_CANCEL_MANAGER_ROLES = ['owner', 'admin', 'leader'] as const;
+
+export const CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE =
+  'Apenas quem abriu a ocorrência ou o responsável pelo grupo pode cancelá-la.';
 
 export const PENDING_OCCURRENCE_STATUSES: readonly OccurrenceStatus[] = [
   'em_andamento',

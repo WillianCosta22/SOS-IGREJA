@@ -198,6 +198,7 @@ export class GeminiAiService {
     sectorName: string | null;
     title: string;
     description: string;
+    equipmentName?: string | null;
     ownChurchHistory: HistoryCase[];
     anonymizedCommunityHistory: HistoryCase[];
   }): Promise<TroubleshootingSuggestion & { model: string }> {
@@ -206,6 +207,7 @@ export class GeminiAiService {
       'Responda SEMPRE em português do Brasil, com linguagem simples, prática e respeitosa.',
       'Priorize soluções que funcionaram no histórico da própria igreja e, quando relevante, nos casos anônimos de outras igrejas.',
       'Sugira passos imediatos, seguros e ordenados, que um voluntário possa tentar agora mesmo.',
+      'Quando o equipamento / dispositivo for informado, dê passos específicos para ESSE equipamento (conexões, alimentação, volume local, canal da mesa etc.) e não para outro dispositivo.',
       'Nunca invente nomes de igrejas, nomes de pessoas, e-mails ou outros dados pessoais.',
       'Não sugira abrir equipamentos energizados nem mexer na rede elétrica; se houver risco, inclua um alerta em "caution".',
       'Responda SOMENTE com um objeto JSON no formato:',
@@ -220,6 +222,7 @@ export class GeminiAiService {
       'PROBLEMA ATUAL:',
       `Setor: ${input.sectorName ?? 'não informado'}`,
       `Problema: ${input.title || '(não informado)'}`,
+      `Equipamento / dispositivo: ${input.equipmentName?.trim() || '(não informado)'}`,
       `Descrição: ${input.description || '(não informada)'}`,
       '',
       'HISTÓRICO DA PRÓPRIA IGREJA (casos anteriores semelhantes):',
@@ -254,6 +257,7 @@ export class GeminiAiService {
     title: string;
     description: string;
     solution: string | null;
+    equipmentName?: string | null;
   }): Promise<OccurrenceRewrite & { model: string }> {
     const systemPrompt = [
       'Você revisa registros técnicos de ocorrências escritos por voluntários de igrejas para que outros voluntários entendam e reutilizem rapidamente.',
@@ -269,6 +273,7 @@ export class GeminiAiService {
     const userPrompt = [
       `Setor: ${input.sectorName ?? 'não informado'}`,
       `Problema: ${input.title || '(não informado)'}`,
+      `Equipamento / dispositivo: ${input.equipmentName?.trim() || '(não informado)'}`,
       `Descrição original: ${input.description || '(sem descrição)'}`,
       `Solução original: ${hasSolution ? input.solution : '(sem solução registrada)'}`,
     ].join('\n');

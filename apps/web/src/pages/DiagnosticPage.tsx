@@ -1,4 +1,5 @@
 import {
+  occurrenceDisplayTitle,
   DIAGNOSTIC_RESULTS,
   DIAGNOSTIC_RESULT_LABELS,
   computeDiagnosticProgress,
@@ -53,6 +54,10 @@ export function DiagnosticPage() {
   const procedure = useLiveQuery(
     () => (session ? db.procedures.get(session.procedureId) : undefined),
     [session?.procedureId],
+  );
+  const diagOccurrence = useLiveQuery(
+    () => (session ? db.occurrences.get(session.occurrenceId) : undefined),
+    [session?.occurrenceId],
   );
   const sector = useLiveQuery(
     () => (procedure ? db.sectors.get(procedure.sectorId) : undefined),
@@ -228,7 +233,9 @@ export function DiagnosticPage() {
         </button>
         <div className="min-w-0">
           <h1 className="text-lg font-bold text-[#0F172A] leading-tight truncate">
-            {procedure.name}
+            {diagOccurrence && diagOccurrence.problemId !== procedure.problemId
+              ? occurrenceDisplayTitle(diagOccurrence)
+              : procedure.name}
           </h1>
           <p className="text-xs text-slate-500">{sector?.name ?? 'Diagnóstico guiado'}</p>
         </div>

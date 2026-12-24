@@ -1,3 +1,4 @@
+import { occurrenceDisplayTitle } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeft,
@@ -89,7 +90,7 @@ export function SectorDetailPage() {
   }
 
   const getProblemTitle = (problemId: string | null, fallback: string | null) =>
-    problems.find((p) => p.id === problemId)?.title ?? fallback ?? 'Ocorrência';
+    occurrenceDisplayTitle({ customProblemTitle: fallback }, problems.find((p) => p.id === problemId)?.title);
 
   const getActiveSessionForOcc = (occId: string) =>
     sessions
@@ -97,7 +98,7 @@ export function SectorDetailPage() {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 
   async function handleStartProcedure(problemId: string, existingOccId?: string) {
-    const proc = procedures.find((p) => p.problemId === problemId) ?? procedures[0];
+    const proc = procedures.find((p) => p.problemId === problemId);
     if (!proc) {
       navigate(`/ocorrencias/nova?sectorId=${sector!.id}&problemId=${problemId}`);
       return;
@@ -115,8 +116,8 @@ export function SectorDetailPage() {
       navigate(`/diagnostico/${existingSession.id}`);
       return;
     }
-    const proc =
-      (problemId ? procedures.find((p) => p.problemId === problemId) : undefined) ?? procedures[0];
+    // Nunca inicia o primeiro procedimento do setor (ex.: "Microfone sem som") para uma ocorrência livre.
+    const proc = problemId ? procedures.find((p) => p.problemId === problemId) : undefined;
     if (proc) {
       const { session } = await startDiagnosticSessionLocal({
         procedure: proc,

@@ -1,3 +1,4 @@
+import { occurrenceDisplayTitle, occurrenceEquipmentName } from '@sos-igreja/shared';
 import { computeDiagnosticProgress } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -82,6 +83,11 @@ export function HomePage() {
     b.updatedAt.localeCompare(a.updatedAt),
   )[0];
 
+  const interruptedOccurrence = useLiveQuery(
+    () => (latestInterrupted ? db.occurrences.get(latestInterrupted.occurrenceId) : undefined),
+    [latestInterrupted?.occurrenceId],
+  );
+
   const interruptedInfo = (() => {
     if (!latestInterrupted) return null;
     const proc = procedures.find((p) => p.id === latestInterrupted.procedureId);
@@ -93,7 +99,10 @@ export function HomePage() {
       : { currentStepNumber: 1, totalSteps: 4, percent: 25 };
     return {
       session: latestInterrupted,
-      procedureName: proc?.name ?? 'Diagnóstico',
+      procedureName:
+        interruptedOccurrence && (!proc || interruptedOccurrence.problemId !== proc.problemId)
+          ? occurrenceDisplayTitle(interruptedOccurrence)
+          : (proc?.name ?? 'Diagnóstico'),
       sectorName: sector?.name ?? '',
       progress,
     };
@@ -352,7 +361,8 @@ export function HomePage() {
             {recentOccurrences.map((occ) => {
               const sector = sectors.find((s) => s.id === occ.sectorId);
               const prob = problems.find((p) => p.id === occ.problemId);
-              const title = prob?.title ?? occ.customProblemTitle ?? 'Ocorrência';
+              const title = occurrenceDisplayTitle(occ, prob?.title);
+              const equipmentName = occurrenceEquipmentName(occ);
               return (
                 <button
                   key={occ.id}
@@ -367,7 +377,14 @@ export function HomePage() {
                         {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
                       </p>
                     </div>
-                    <OccurrenceStatusBadge status={occ.status} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <OccurrenceStatusBadge status={occ.status} />
+                      {equipmentName && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EAF2FC] text-[#0A58CA]">
+                          {equipmentName}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <ChevronRight className="w-5 h-5 text-slate-400 shrink-0 mt-1" />
                 </button>

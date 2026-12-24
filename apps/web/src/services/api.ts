@@ -326,6 +326,7 @@ export function requestAiSuggestion(input: {
   sectorId?: string | null;
   title?: string | null;
   description: string;
+  equipmentName?: string | null;
 }): Promise<AiSuggestionResponse> {
   return apiRequest<AiSuggestionResponse>('/ai/suggest', {
     method: 'POST',

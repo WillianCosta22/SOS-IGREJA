@@ -1,7 +1,12 @@
-import { OCCURRENCE_STATUS_LABELS, type OccurrenceStatus } from '@sos-igreja/shared';
+import {
+  OCCURRENCE_STATUS_LABELS,
+  detectEquipmentFromText,
+  type EquipmentCatalogDTO,
+  type OccurrenceStatus,
+} from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, CalendarClock, Info, Save, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, CalendarClock, Info, Save, Sparkles, Wrench } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AiSuggestionPanel } from '../components/AiSuggestionPanel';
 import { useApp } from '../context/AppContext';
@@ -16,15 +21,25 @@ const INITIAL_STATUS_OPTIONS: OccurrenceStatus[] = [
   'em_acompanhamento',
 ];
 
+const OTHER_EQUIPMENT = '__outro_equipamento__';
+const OTHER_PROBLEM = '__outro__';
+
 export function NewOccurrencePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { triggerSync } = useApp();
 
+  const initialProblemParam = searchParams.get('problemId') ?? '';
+  const initialEquipmentParam = searchParams.get('equipment') ?? '';
+
   const [sectorId, setSectorId] = useState(searchParams.get('sectorId') ?? '');
-  const [problemId, setProblemId] = useState(searchParams.get('problemId') ?? '');
+  // Procedimento/problema do catálogo é opcional: por padrão "problema livre".
+  const [problemId, setProblemId] = useState(initialProblemParam);
+  // Título do problema: obrigatório quando não há problema do catálogo selecionado.
   const [customProblemTitle, setCustomProblemTitle] = useState('');
-  const [equipmentLabel, setEquipmentLabel] = useState(searchParams.get('equipment') ?? '');
+  const [equipmentChoice, setEquipmentChoice] = useState('');
+  const [customEquipment, setCustomEquipment] = useState(initialEquipmentParam);
+  const [equipmentTouched, setEquipmentTouched] = useState(Boolean(initialEquipmentParam));
   const [description, setDescription] = useState(searchParams.get('description') ?? '');
   const [status, setStatus] = useState<OccurrenceStatus>('em_andamento');
   const [dateTimeLocal, setDateTimeLocal] = useState(toDatetimeLocalValue());
@@ -38,18 +53,77 @@ export function NewOccurrencePage() {
     [sectorId],
     [],
   );
-  const equipment = useLiveQuery(
-    () => (sectorId ? db.equipment.where('sectorId').equals(sectorId).toArray() : []),
-    [sectorId],
-    [],
+  const catalog = useLiveQuery(() => db.equipmentCatalog.orderBy('sortOrder').toArray(), [], []);
+  const sectorEquipment = useMemo(
+    () => catalog.filter((e) => e.sectorId === sectorId && e.isActive),
+    [catalog, sectorId],
   );
+  const equipmentGroups = useMemo(() => {
+    const groups = new Map<string, EquipmentCatalogDTO[]>();
+    for (const item of sectorEquipment) {
+      const list = groups.get(item.category) ?? [];
+      list.push(item);
+      groups.set(item.category, list);
+    }
+    return [...groups.entries()];
+  }, [sectorEquipment]);
 
-  // Reset problem only when user manually switches sector
+  // Equipamento vindo de "usar como ponto de partida": tenta casar com o catálogo.
   useEffect(() => {
-    if (sectorId && problemId && problems.length > 0 && !problems.some((p) => p.id === problemId)) {
-      if (problemId !== '__outro__') setProblemId('');
+    if (!initialEquipmentParam || !sectorId || catalog.length === 0 || equipmentChoice) return;
+    const match = catalog.find(
+      (e) => e.sectorId === sectorId && e.name.toLowerCase() === initialEquipmentParam.trim().toLowerCase(),
+    );
+    if (match) {
+      setEquipmentChoice(match.id);
+      setCustomEquipment('');
+    } else {
+      setEquipmentChoice(OTHER_EQUIPMENT);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog, sectorId]);
+
+  // Se o problema selecionado não pertence ao setor atual, volta para problema livre.
+  useEffect(() => {
+    if (sectorId && problemId && problemId !== OTHER_PROBLEM && problems.length > 0) {
+      if (!problems.some((p) => p.id === problemId)) setProblemId('');
     }
   }, [sectorId, problemId, problems]);
+
+  const selectedProblem = problems.find((p) => p.id === problemId);
+  const freeProblem = !problemId || problemId === OTHER_PROBLEM;
+
+  // Detecção inteligente do equipamento a partir do que o usuário digita.
+  const detection = useMemo(() => {
+    if (!sectorId || catalog.length === 0) return null;
+    const text = [customProblemTitle, description, equipmentChoice === OTHER_EQUIPMENT ? customEquipment : '']
+      .filter(Boolean)
+      .join(' ');
+    if (text.trim().length < 3) return null;
+    return detectEquipmentFromText(text, catalog, sectorId);
+  }, [customProblemTitle, description, customEquipment, equipmentChoice, sectorId, catalog]);
+
+  useEffect(() => {
+    if (equipmentTouched || !detection || detection.otherSector) return;
+    if (equipmentChoice !== detection.equipment.id) setEquipmentChoice(detection.equipment.id);
+  }, [detection, equipmentTouched, equipmentChoice]);
+
+  const selectedEquipment = catalog.find((e) => e.id === equipmentChoice);
+  const equipmentName =
+    equipmentChoice === OTHER_EQUIPMENT
+      ? customEquipment.trim()
+      : (selectedEquipment?.name ?? (equipmentChoice === '' ? customEquipment.trim() : ''));
+  const problemTitle = freeProblem ? customProblemTitle.trim() : (selectedProblem?.title ?? '');
+
+  const detectedSector =
+    detection?.otherSector ? sectors.find((s) => s.id === detection.equipment.sectorId) : undefined;
+
+  function handleSectorChange(next: string) {
+    setSectorId(next);
+    setProblemId('');
+    if (!equipmentTouched) setEquipmentChoice('');
+    else if (equipmentChoice !== OTHER_EQUIPMENT) setEquipmentChoice('');
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -58,8 +132,12 @@ export function NewOccurrencePage() {
       setError('Escolha o setor onde o problema aconteceu.');
       return;
     }
-    if (!problemId && !customProblemTitle.trim()) {
-      setError('Selecione um problema identificado ou descreva qual é o problema.');
+    if (freeProblem && !customProblemTitle.trim()) {
+      setError('Descreva em poucas palavras qual é o problema. Ex.: Teclado sem som.');
+      return;
+    }
+    if (equipmentChoice === OTHER_EQUIPMENT && !customEquipment.trim()) {
+      setError('Digite o nome do equipamento ou escolha um da lista.');
       return;
     }
 
@@ -70,10 +148,12 @@ export function NewOccurrencePage() {
         : new Date().toISOString();
       const occ = await createOccurrenceLocal({
         sectorId,
-        problemId: problemId && problemId !== '__outro__' ? problemId : null,
-        customProblemTitle:
-          problemId === '__outro__' ? customProblemTitle.trim() : undefined,
-        equipmentLabel,
+        problemId: !freeProblem ? problemId : null,
+        customProblemTitle: freeProblem ? customProblemTitle.trim() : selectedProblem?.title ?? null,
+        equipmentId: null,
+        equipmentCatalogId: selectedEquipment?.id ?? null,
+        equipmentName: equipmentName || null,
+        equipmentLabel: equipmentName || null,
         description,
         status,
         occurredAt: occurredAtIso,
@@ -113,8 +193,8 @@ export function NewOccurrencePage() {
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-[#102A4C]">Registro simples</h2>
             <p className="text-sm text-slate-700 leading-relaxed">
-              Escolha o setor e o problema mais parecido. Se não tiver certeza, registre como está:
-              a equipe pode ajustar depois.
+              Escolha o setor, conte qual é o problema e informe o equipamento. O app tenta identificar o
+              equipamento pelo que você escreve, e você pode ajustar se precisar.
             </p>
           </div>
         </div>
@@ -134,7 +214,7 @@ export function NewOccurrencePage() {
             <select
               id="sector"
               value={sectorId}
-              onChange={(e) => setSectorId(e.target.value)}
+              onChange={(e) => handleSectorChange(e.target.value)}
               className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
             >
               <option value="">Onde aconteceu?</option>
@@ -146,31 +226,8 @@ export function NewOccurrencePage() {
             </select>
           </div>
 
-          {/* Problem */}
-          <div className="space-y-2">
-            <label htmlFor="problem" className="block text-sm font-semibold text-[#0F172A]">
-              Problema identificado
-            </label>
-            <select
-              id="problem"
-              disabled={!sectorId}
-              value={problemId}
-              onChange={(e) => setProblemId(e.target.value)}
-              className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm text-[#0F172A] disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
-            >
-              <option value="">
-                {sectorId ? 'Selecione o problema' : 'Escolha o setor primeiro'}
-              </option>
-              {problems.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-              {sectorId && <option value="__outro__">Outro problema não listado</option>}
-            </select>
-          </div>
-
-          {problemId === '__outro__' && (
+          {/* Problem title (free text) */}
+          {freeProblem && (
             <div className="space-y-2">
               <label htmlFor="customTitle" className="block text-sm font-semibold text-[#0F172A]">
                 Qual foi o problema?
@@ -180,7 +237,8 @@ export function NewOccurrencePage() {
                 type="text"
                 value={customProblemTitle}
                 onChange={(e) => setCustomProblemTitle(e.target.value)}
-                placeholder="Ex.: Cabo HDMI quebrado no púlpito"
+                placeholder="Ex.: Teclado sem som na caixa"
+                maxLength={160}
                 className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
               />
             </div>
@@ -189,25 +247,111 @@ export function NewOccurrencePage() {
           {/* Equipment */}
           <div className="space-y-2">
             <label htmlFor="equipment" className="block text-sm font-semibold text-[#0F172A]">
-              Equipamento relacionado (opcional)
+              Equipamento / Dispositivo
             </label>
             <div className="relative">
               <Wrench className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
+              <select
                 id="equipment"
-                list="sector-equipment-list"
-                type="text"
-                value={equipmentLabel}
-                onChange={(e) => setEquipmentLabel(e.target.value)}
-                placeholder="Ex.: microfone sem fio"
-                className="w-full h-12 pl-11 pr-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
-              />
-              <datalist id="sector-equipment-list">
-                {equipment.map((eq) => (
-                  <option key={eq.id} value={eq.name} />
+                disabled={!sectorId}
+                value={equipmentChoice}
+                onChange={(e) => {
+                  setEquipmentTouched(true);
+                  setEquipmentChoice(e.target.value);
+                  if (e.target.value !== OTHER_EQUIPMENT) setCustomEquipment('');
+                }}
+                className="w-full h-12 pl-11 pr-4 rounded-xl bg-white border border-slate-200 text-sm text-[#0F172A] disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
+              >
+                <option value="">
+                  {sectorId ? 'Não sei / não informar' : 'Escolha o setor primeiro'}
+                </option>
+                {equipmentGroups.map(([category, items]) => (
+                  <optgroup key={category} label={category}>
+                    {items.map((eq) => (
+                      <option key={eq.id} value={eq.id}>
+                        {eq.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
-              </datalist>
+                {sectorId && <option value={OTHER_EQUIPMENT}>Outro equipamento (digitar)</option>}
+              </select>
             </div>
+            {equipmentChoice === OTHER_EQUIPMENT && (
+              <input
+                id="customEquipment"
+                aria-label="Nome do outro equipamento"
+                type="text"
+                value={customEquipment}
+                onChange={(e) => setCustomEquipment(e.target.value)}
+                placeholder="Digite o equipamento. Ex.: Pedestal de microfone"
+                maxLength={160}
+                className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
+              />
+            )}
+            {!equipmentTouched && detection && !detection.otherSector && selectedEquipment && (
+              <p className="text-xs text-[#0A58CA] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Equipamento identificado pelo seu relato: <strong>{selectedEquipment.name}</strong>
+              </p>
+            )}
+            {detection?.otherSector && detectedSector && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex flex-wrap items-center gap-2">
+                <span>
+                  Parece ser <strong>{detection.equipment.name}</strong>, do setor{' '}
+                  <strong>{detectedSector.name}</strong>.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSectorId(detectedSector.id);
+                    setProblemId('');
+                    setEquipmentTouched(false);
+                    setEquipmentChoice(detection.equipment.id);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold cursor-pointer"
+                >
+                  Trocar para {detectedSector.name}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Procedure / catalog problem (optional) */}
+          <div className="space-y-2">
+            <label htmlFor="problem" className="block text-sm font-semibold text-[#0F172A]">
+              Procedimento de diagnóstico relacionado (opcional)
+            </label>
+            <select
+              id="problem"
+              disabled={!sectorId}
+              value={freeProblem ? '' : problemId}
+              onChange={(e) => setProblemId(e.target.value)}
+              className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm text-[#0F172A] disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
+            >
+              <option value="">Nenhum procedimento específico (problema livre)</option>
+              {problems.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+            {!freeProblem && (
+              <div className="space-y-2">
+                <label htmlFor="linkedTitle" className="block text-xs font-semibold text-slate-600">
+                  Título personalizado (opcional)
+                </label>
+                <input
+                  id="linkedTitle"
+                  type="text"
+                  value={customProblemTitle}
+                  onChange={(e) => setCustomProblemTitle(e.target.value)}
+                  placeholder={selectedProblem?.title ?? ''}
+                  maxLength={160}
+                  className="w-full h-11 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30 focus:border-[#0A58CA]"
+                />
+              </div>
+            )}
           </div>
 
           {/* Description */}
@@ -228,17 +372,12 @@ export function NewOccurrencePage() {
           {/* Assistente IA */}
           <AiSuggestionPanel
             sectorId={sectorId}
-            title={
-              problemId === '__outro__'
-                ? customProblemTitle
-                : (problems.find((p) => p.id === problemId)?.title ?? '')
-            }
-            description={[equipmentLabel.trim() ? 'Equipamento: ' + equipmentLabel.trim() : '', description]
-              .filter(Boolean)
-              .join('. ')}
+            title={problemTitle}
+            equipmentName={equipmentName || null}
+            description={description}
           />
 
-          {/* Initial status pills — matching prototype screen 5 part 2 */}
+          {/* Initial status pills */}
           <div className="space-y-2">
             <span className="block text-sm font-semibold text-[#0F172A]">Status inicial</span>
             <div className="flex flex-wrap gap-2">

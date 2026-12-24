@@ -1,5 +1,6 @@
 import {
   SEED_EQUIPMENT,
+  SEED_EQUIPMENT_CATALOG,
   SEED_PROBLEMS,
   SEED_PROCEDURES,
   SEED_SECTORS,
@@ -8,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import type { DatabaseConnection } from './client.js';
 import {
   equipment,
+  equipmentCatalog,
   problems,
   procedureOptions,
   procedures,
@@ -51,6 +53,22 @@ export async function seedCatalog(conn: DatabaseConnection): Promise<void> {
         isActive: eqItem.isActive,
       })
       .onConflictDoNothing({ target: equipment.id });
+  }
+
+  for (const item of SEED_EQUIPMENT_CATALOG) {
+    await db
+      .insert(equipmentCatalog)
+      .values({
+        id: item.id,
+        sectorId: item.sectorId,
+        slug: item.slug,
+        name: item.name,
+        category: item.category,
+        keywords: item.keywords,
+        sortOrder: item.sortOrder,
+        isActive: item.isActive,
+      })
+      .onConflictDoNothing({ target: equipmentCatalog.slug });
   }
 
   for (const p of SEED_PROBLEMS) {

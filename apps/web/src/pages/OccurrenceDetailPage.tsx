@@ -1,4 +1,6 @@
 import {
+  occurrenceDisplayTitle,
+  occurrenceEquipmentName,
   OCCURRENCE_STATUSES,
   OCCURRENCE_STATUS_LABELS,
   type OccurrenceStatus,
@@ -10,6 +12,7 @@ import {
   CloudUpload,
   LifeBuoy,
   Pencil,
+  Ban,
   Wrench,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -18,7 +21,12 @@ import { AiOccurrenceTexts } from '../components/AiOccurrenceTexts';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db, isRecordInActiveScope } from '../db/local-db';
-import { startDiagnosticSessionLocal, updateOccurrenceLocal } from '../db/repositories';
+import {
+  cancelOccurrenceLocal,
+  canCancelOccurrenceLocal,
+  startDiagnosticSessionLocal,
+  updateOccurrenceLocal,
+} from '../db/repositories';
 import { formatDateTimeBr, formatRelativeTime } from '../utils/format';
 
 export function OccurrenceDetailPage() {
@@ -32,6 +40,10 @@ export function OccurrenceDetailPage() {
   const [editDescription, setEditDescription] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [showInvalidated, setShowInvalidated] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
 
   const storedOcc = useLiveQuery(() => (id ? db.occurrences.get(id) : undefined), [id]);
   // Nunca exibe ocorrência de outra igreja ou sem igreja ativa (ex.: link direto por URL)
@@ -79,7 +91,8 @@ export function OccurrenceDetailPage() {
     );
   }
 
-  const title = problem?.title ?? occ.customProblemTitle ?? 'Ocorrência';
+  const title = occurrenceDisplayTitle(occ, problem?.title);
+  const equipmentName = occurrenceEquipmentName(occ);
   const sessionIds = new Set(sessions.map((s) => s.id));
   const relatedAnswers = allAnswers
     .filter((a) => sessionIds.has(a.sessionId))
@@ -89,7 +102,7 @@ export function OccurrenceDetailPage() {
 
   function openEdit() {
     setEditStatus(occ!.status);
-    setEditEquipment(occ!.equipmentLabel ?? '');
+    setEditEquipment(occurrenceEquipmentName(occ!) ?? '');
     setEditDescription(occ!.description);
     setEditSummary(occ!.resolutionSummary ?? '');
     setEditing(true);
@@ -100,6 +113,7 @@ export function OccurrenceDetailPage() {
     await updateOccurrenceLocal(occ!.id, {
       status: editStatus,
       equipmentLabel: editEquipment.trim() || null,
+      equipmentName: editEquipment.trim() || null,
       description: editDescription.trim(),
       resolutionSummary: editSummary.trim() || null,
     });
@@ -108,9 +122,9 @@ export function OccurrenceDetailPage() {
   }
 
   async function handleTryAnotherProcedure() {
-    const proc =
-      (occ!.problemId ? procedures.find((p) => p.problemId === occ!.problemId) : undefined) ??
-      procedures[0];
+    // Só inicia o procedimento ligado ao problema da ocorrência. Ocorrências livres (sem problema
+    // do catálogo) nunca recebem o primeiro procedimento do setor, que em Sonorização é "Microfone sem som".
+    const proc = occ!.problemId ? procedures.find((p) => p.problemId === occ!.problemId) : undefined;
     if (!proc) {
       navigate(`/setores/${occ!.sectorId}`);
       return;
@@ -122,11 +136,27 @@ export function OccurrenceDetailPage() {
     navigate(`/diagnostico/${session.id}`);
   }
 
+  async function handleCancelOccurrence() {
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await cancelOccurrenceLocal(occ!.id, cancelReason);
+      setConfirmCancel(false);
+      setCancelReason('');
+      void triggerSync(false);
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : 'Não foi possível cancelar a ocorrência.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   function handleUseAsStartingPoint() {
     const params = new URLSearchParams();
     params.set('sectorId', occ!.sectorId);
     if (occ!.problemId) params.set('problemId', occ!.problemId);
-    if (occ!.equipmentLabel) params.set('equipment', occ!.equipmentLabel);
+    const eqName = occurrenceEquipmentName(occ!);
+    if (eqName) params.set('equipment', eqName);
     if (occ!.description) params.set('description', occ!.description);
     params.set('sourceId', occ!.id);
     navigate(`/ocorrencias/nova?${params.toString()}`);
@@ -163,6 +193,12 @@ export function OccurrenceDetailPage() {
         {/* Status & meta */}
         <div className="flex flex-wrap items-center gap-2.5">
           <OccurrenceStatusBadge status={occ.status} />
+          {equipmentName && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EAF2FC] text-[#0A58CA]">
+              <Wrench className="w-3.5 h-3.5" />
+              {equipmentName}
+            </span>
+          )}
           <span className="text-xs text-slate-500">
             Registrada {formatRelativeTime(occ.occurredAt).toLowerCase()}
           </span>
@@ -194,7 +230,7 @@ export function OccurrenceDetailPage() {
                 onChange={(e) => setEditStatus(e.target.value as OccurrenceStatus)}
                 className="w-full h-11 px-3 rounded-xl border border-slate-200 text-sm bg-white"
               >
-                {OCCURRENCE_STATUSES.map((s) => (
+                {OCCURRENCE_STATUSES.filter((s) => s !== 'cancelada' || occ.status === 'cancelada').map((s) => (
                   <option key={s} value={s}>
                     {OCCURRENCE_STATUS_LABELS[s]}
                   </option>
@@ -262,7 +298,7 @@ export function OccurrenceDetailPage() {
               <Wrench className="w-3.5 h-3.5" />
               Equipamento
             </dt>
-            <dd className="font-bold text-[#0F172A]">{occ.equipmentLabel || 'Não informado'}</dd>
+            <dd className="font-bold text-[#0F172A]">{equipmentName || 'Não informado'}</dd>
 
             <dt className="text-slate-500">Data</dt>
             <dd className="font-bold text-[#0F172A]">{formatDateTimeBr(occ.occurredAt)}</dd>
@@ -357,6 +393,65 @@ export function OccurrenceDetailPage() {
           </button>
         </div>
 
+        {/* Cancelamento */}
+        {occ.status === 'cancelada' && occ.cancellationReason && (
+          <div className="rounded-2xl bg-slate-100 border border-slate-200 p-4 text-sm text-slate-700">
+            <span className="font-semibold">Motivo do cancelamento: </span>
+            {occ.cancellationReason}
+          </div>
+        )}
+        {occ.status !== 'cancelada' && canCancelOccurrenceLocal(occ, profile) && (
+          <section className="pt-1">
+            {!confirmCancel ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelError('');
+                  setConfirmCancel(true);
+                }}
+                className="w-full h-11 rounded-xl bg-white border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <Ban className="w-4 h-4" />
+                Cancelar ocorrência
+              </button>
+            ) : (
+              <div className="rounded-2xl bg-white border-2 border-red-200 p-4 space-y-3">
+                <h2 className="font-bold text-sm text-[#0F172A]">Cancelar esta ocorrência?</h2>
+                <p className="text-xs text-slate-600">
+                  Ela continuará no histórico marcada como "Cancelada". Funciona mesmo sem internet.
+                </p>
+                <textarea
+                  rows={2}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Motivo (opcional)"
+                  maxLength={500}
+                  aria-label="Motivo do cancelamento"
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm"
+                />
+                {cancelError && <p className="text-xs font-semibold text-red-700">{cancelError}</p>}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={cancelling}
+                    onClick={() => void handleCancelOccurrence()}
+                    className="flex-1 h-11 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
+                  >
+                    {cancelling ? 'Cancelando...' : 'Confirmar cancelamento'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancel(false)}
+                    className="px-4 h-11 rounded-xl border border-slate-200 text-sm font-semibold cursor-pointer"
+                  >
+                    Voltar
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Audit/Event timeline */}
         {events.length > 0 && (
           <section className="space-y-2 pt-2">
@@ -376,6 +471,11 @@ export function OccurrenceDetailPage() {
                         ? 'Criada a partir de ocorrência anterior'
                         : evt.eventType === 'diagnostic.completed'
                           ? 'Diagnóstico finalizado'
+                          : evt.eventType === 'occurrence.cancelled'
+                          ? 'Ocorrência cancelada' +
+                            (typeof evt.payload?.reason === 'string' && evt.payload.reason
+                              ? ': ' + evt.payload.reason
+                              : '')
                           : 'Registro atualizado'}
                   </span>
                   <span>{formatDateTimeBr(evt.createdAt)}</span>

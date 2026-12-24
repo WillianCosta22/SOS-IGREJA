@@ -314,12 +314,18 @@ export const occurrences = pgTable(
     customProblemTitle: varchar('custom_problem_title', { length: 160 }),
     equipmentId: uuid('equipment_id').references(() => equipment.id, { onDelete: 'set null' }),
     equipmentLabel: varchar('equipment_label', { length: 160 }),
+    // Catálogo de equipamentos (0005). O campo legado equipment_id continua apontando para a tabela equipment.
+    equipmentCatalogId: uuid('equipment_catalog_id').references(() => equipmentCatalog.id, { onDelete: 'set null' }),
+    equipmentName: text('equipment_name'),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     sourceOccurrenceId: uuid('source_occurrence_id'),
     originMode: varchar('origin_mode', { length: 20 }).notNull().default('authenticated'),
     description: text('description').notNull().default(''),
     status: varchar('status', { length: 30 }).notNull().default('em_andamento'),
     resolutionSummary: text('resolution_summary'),
+    cancellationReason: text('cancellation_reason'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelledByUserId: uuid('cancelled_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     // Versões aprimoradas pela IA (nunca substituem os textos originais acima)
     aiRewrittenDescription: text('ai_rewritten_description'),
     aiRewrittenSolution: text('ai_rewritten_solution'),
@@ -463,4 +469,23 @@ export const auditLogs = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index('audit_logs_created_idx').on(t.createdAt)],
+);
+
+// ---------- Catálogo de equipamentos/dispositivos por setor (0005) ----------
+export const equipmentCatalog = pgTable(
+  'equipment_catalog',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sectorId: uuid('sector_id')
+      .notNull()
+      .references(() => sectors.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    category: text('category').notNull(),
+    keywords: text('keywords').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('equipment_catalog_slug_idx').on(t.slug), index('equipment_catalog_sector_idx').on(t.sectorId, t.sortOrder)],
 );

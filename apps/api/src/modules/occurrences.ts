@@ -1,8 +1,12 @@
 import {
   createDiagnosticSessionSchema,
+  cancelOccurrenceSchema,
   createOccurrenceSchema,
   updateDiagnosticSessionSchema,
   updateOccurrenceSchema,
+  CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE,
+  OCCURRENCE_CANCEL_MANAGER_ROLES,
+  OCCURRENCE_STATUSES,
 } from '@sos-igreja/shared';
 import { and, asc, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -14,6 +18,37 @@ import {
   occurrences,
 } from '../db/schema.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
+import { resolveEquipmentFields, serializeOccurrenceEquipment } from '../services/equipment.js';
+import type { ChurchRole } from '@sos-igreja/shared';
+
+export function serializeOccurrenceDates<T extends {
+  occurredAt: Date; createdAt: Date; updatedAt: Date; deletedAt?: Date | null; aiRewrittenAt?: Date | null; cancelledAt?: Date | null;
+  equipmentId: string | null; equipmentCatalogId?: string | null; equipmentName?: string | null; equipmentLabel: string | null;
+}>(o: T) {
+  return {
+    ...o,
+    ...serializeOccurrenceEquipment(o),
+    occurredAt: o.occurredAt.toISOString(),
+    createdAt: o.createdAt.toISOString(),
+    updatedAt: o.updatedAt.toISOString(),
+    ...(o.deletedAt !== undefined ? { deletedAt: o.deletedAt ? o.deletedAt.toISOString() : null } : {}),
+    ...(o.aiRewrittenAt !== undefined ? { aiRewrittenAt: o.aiRewrittenAt ? o.aiRewrittenAt.toISOString() : null } : {}),
+    ...(o.cancelledAt !== undefined ? { cancelledAt: o.cancelledAt ? o.cancelledAt.toISOString() : null } : {}),
+  };
+}
+
+/** Quem abriu a ocorrência, responsáveis/administradores/líderes do grupo ou admin da plataforma. */
+export function canCancelOccurrence(
+  occ: { createdByUserId: string | null },
+  user: { sub: string; isPlatformAdmin?: boolean },
+  role: ChurchRole | 'platform_admin',
+): boolean {
+  if (user.isPlatformAdmin || role === 'platform_admin') return true;
+  if (occ.createdByUserId && occ.createdByUserId === user.sub) return true;
+  return (OCCURRENCE_CANCEL_MANAGER_ROLES as readonly string[]).includes(role);
+}
+
+const ALLOWED_STATUSES = new Set<string>(OCCURRENCE_STATUSES);
 
 
 /** Se o texto original (descrição ou solução) mudar, a versão aprimorada por IA fica desatualizada e é descartada. */
@@ -60,6 +95,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
           ilike(occurrences.description, pattern),
           ilike(occurrences.customProblemTitle, pattern),
           ilike(occurrences.equipmentLabel, pattern),
+          ilike(occurrences.equipmentName, pattern),
         )!,
       );
     }
@@ -77,14 +113,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       .offset(offset);
 
     return {
-      data: rows.map((o) => ({
-        ...o,
-        occurredAt: o.occurredAt.toISOString(),
-        createdAt: o.createdAt.toISOString(),
-        updatedAt: o.updatedAt.toISOString(),
-        deletedAt: o.deletedAt ? o.deletedAt.toISOString() : null,
-        aiRewrittenAt: o.aiRewrittenAt ? o.aiRewrittenAt.toISOString() : null,
-      })),
+      data: rows.map((o) => serializeOccurrenceDates(o)),
       pagination: { limit, offset, count: rows.length },
     };
   });
@@ -98,6 +127,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       throw new AppError(400, 'MISSING_CHURCH_ID', 'Informe churchId para registrar a ocorrência.');
     }
     await requireChurchAccess(db, user, input.churchId);
+    const eqFields = await resolveEquipmentFields(db, input, 'create');
 
     const seq = await conn.nextServerSeq();
     const inserted = await db
@@ -108,8 +138,10 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
         sectorId: input.sectorId,
         problemId: input.problemId ?? null,
         customProblemTitle: input.customProblemTitle ?? null,
-        equipmentId: input.equipmentId ?? null,
-        equipmentLabel: input.equipmentLabel ?? null,
+        equipmentId: eqFields.equipmentId ?? null,
+        equipmentLabel: eqFields.equipmentLabel ?? null,
+        equipmentCatalogId: eqFields.equipmentCatalogId ?? null,
+        equipmentName: eqFields.equipmentName ?? null,
         createdByUserId: user.sub,
         sourceOccurrenceId: input.sourceOccurrenceId ?? null,
         originMode: input.originMode,
@@ -133,12 +165,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       serverSeq: evtSeq,
     });
 
-    reply.code(201).send({
-      ...occ,
-      occurredAt: occ.occurredAt.toISOString(),
-      createdAt: occ.createdAt.toISOString(),
-      updatedAt: occ.updatedAt.toISOString(),
-    });
+    reply.code(201).send(serializeOccurrenceDates(occ));
   });
 
   app.get('/occurrences/:id', {
@@ -177,13 +204,7 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       .orderBy(desc(occurrenceEvents.createdAt));
 
     return {
-      occurrence: {
-        ...occ,
-        occurredAt: occ.occurredAt.toISOString(),
-        createdAt: occ.createdAt.toISOString(),
-        updatedAt: occ.updatedAt.toISOString(),
-        aiRewrittenAt: occ.aiRewrittenAt ? occ.aiRewrittenAt.toISOString() : null,
-      },
+      occurrence: serializeOccurrenceDates(occ),
       sessions: sessions.map((s) => ({
         ...s,
         startedAt: s.startedAt.toISOString(),
@@ -219,6 +240,14 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
     if (!existing) throw new AppError(404, 'OCCURRENCE_NOT_FOUND', 'Ocorrência não encontrada.');
     await requireChurchAccess(db, user, existing.churchId);
 
+    if (
+      input.status === 'cancelada' &&
+      existing.status !== 'cancelada' &&
+      !canCancelOccurrence(existing, user, (await requireChurchAccess(db, user, existing.churchId)).role)
+    ) {
+      throw new AppError(403, 'FORBIDDEN_CANCEL', CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE);
+    }
+
     if (input.baseVersion !== undefined && input.baseVersion !== existing.version) {
       throw new AppError(
         409,
@@ -228,14 +257,24 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       );
     }
 
+    const eqFields = await resolveEquipmentFields(db, input, 'update');
+    const cancelling = input.status === 'cancelada' && existing.status !== 'cancelada';
     const seq = await conn.nextServerSeq();
     const updated = await db
       .update(occurrences)
       .set({
         ...(input.problemId !== undefined ? { problemId: input.problemId } : {}),
         ...(input.customProblemTitle !== undefined ? { customProblemTitle: input.customProblemTitle } : {}),
-        ...(input.equipmentId !== undefined ? { equipmentId: input.equipmentId } : {}),
-        ...(input.equipmentLabel !== undefined ? { equipmentLabel: input.equipmentLabel } : {}),
+        ...eqFields,
+        ...(cancelling
+          ? {
+              cancelledAt: new Date(),
+              cancelledByUserId: user.sub,
+              cancellationReason: input.cancellationReason ?? null,
+            }
+          : input.cancellationReason !== undefined
+            ? { cancellationReason: input.cancellationReason }
+            : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.resolutionSummary !== undefined ? { resolutionSummary: input.resolutionSummary } : {}),
@@ -253,21 +292,67 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       churchId: occ.churchId,
       occurrenceId: occ.id,
       actorUserId: user.sub,
-      eventType: 'occurrence.updated',
+      eventType: cancelling ? 'occurrence.cancelled' : 'occurrence.updated',
       payload: {
         previousStatus: existing.status,
         newStatus: occ.status,
         resolutionSummary: occ.resolutionSummary,
+        ...(cancelling ? { reason: occ.cancellationReason } : {}),
       },
       serverSeq: evtSeq,
     });
 
-    return {
-      ...occ,
-      occurredAt: occ.occurredAt.toISOString(),
-      createdAt: occ.createdAt.toISOString(),
-      updatedAt: occ.updatedAt.toISOString(),
-    };
+    return serializeOccurrenceDates(occ);
+  });
+
+  // --- Cancelar ocorrência ---
+  app.post('/occurrences/:id/cancel', {
+    schema: { tags: ['Ocorrências'], summary: 'Cancelar ocorrência (quem abriu ou responsável/administrador/líder do grupo)' },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { id } = request.params as { id: string };
+    const input = cancelOccurrenceSchema.parse(request.body ?? {});
+
+    const rows = await db
+      .select()
+      .from(occurrences)
+      .where(and(eq(occurrences.id, id), isNull(occurrences.deletedAt)));
+    const existing = rows[0];
+    if (!existing) throw new AppError(404, 'OCCURRENCE_NOT_FOUND', 'Ocorrência não encontrada.');
+    const access = await requireChurchAccess(db, user, existing.churchId);
+    if (!canCancelOccurrence(existing, user, access.role)) {
+      throw new AppError(403, 'FORBIDDEN_CANCEL', CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE);
+    }
+
+    if (existing.status === 'cancelada') {
+      return serializeOccurrenceDates(existing);
+    }
+
+    const seq = await conn.nextServerSeq();
+    const updated = await db
+      .update(occurrences)
+      .set({
+        status: 'cancelada',
+        cancellationReason: input.reason?.trim() || null,
+        cancelledAt: new Date(),
+        cancelledByUserId: user.sub,
+        version: existing.version + 1,
+        serverSeq: seq,
+        updatedAt: new Date(),
+      })
+      .where(eq(occurrences.id, id))
+      .returning();
+    const occ = updated[0]!;
+    const evtSeq = await conn.nextServerSeq();
+    await db.insert(occurrenceEvents).values({
+      churchId: occ.churchId,
+      occurrenceId: occ.id,
+      actorUserId: user.sub,
+      eventType: 'occurrence.cancelled',
+      payload: { previousStatus: existing.status, newStatus: 'cancelada', reason: occ.cancellationReason },
+      serverSeq: evtSeq,
+    });
+    return serializeOccurrenceDates(occ);
   });
 
   // --- Diagnostic Sessions ---

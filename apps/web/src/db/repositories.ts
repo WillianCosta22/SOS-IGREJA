@@ -1,5 +1,7 @@
 import {
   PENDING_OCCURRENCE_STATUSES,
+  OCCURRENCE_CANCEL_MANAGER_ROLES,
+  CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE,
   recomputeFlowAfterAnswerChange,
   type DiagnosticResult,
   type OccurrenceStatus,
@@ -62,6 +64,8 @@ export async function createOccurrenceLocal(
     customProblemTitle?: string | null;
     equipmentId?: string | null;
     equipmentLabel?: string | null;
+    equipmentCatalogId?: string | null;
+    equipmentName?: string | null;
     sourceOccurrenceId?: string | null;
     description?: string;
     status?: OccurrenceStatus;
@@ -90,7 +94,10 @@ export async function createOccurrenceLocal(
         problemId: input.problemId ?? null,
         customProblemTitle: input.customProblemTitle?.trim() || null,
         equipmentId: input.equipmentId ?? null,
-        equipmentLabel: input.equipmentLabel?.trim() || null,
+        equipmentLabel: input.equipmentLabel?.trim() || input.equipmentName?.trim() || null,
+        equipmentCatalogId: input.equipmentCatalogId ?? null,
+        equipmentName: input.equipmentName?.trim() || input.equipmentLabel?.trim() || null,
+        createdByUserId: profile?.userId ?? null,
         sourceOccurrenceId: input.sourceOccurrenceId ?? null,
         originMode: isAuth ? 'authenticated' : 'local',
         description: input.description?.trim() ?? '',
@@ -148,6 +155,8 @@ export async function updateOccurrenceLocal(
     problemId: string | null;
     customProblemTitle: string | null;
     equipmentLabel: string | null;
+    equipmentCatalogId: string | null;
+    equipmentName: string | null;
     description: string;
     status: OccurrenceStatus;
     resolutionSummary: string | null;
@@ -566,6 +575,85 @@ export async function completeDiagnosticSessionLocal(
       });
 
       return { session: updatedSession, occurrence: updatedOcc };
+    },
+  );
+}
+
+/** Verifica localmente se o usuário atual pode cancelar a ocorrência (a API revalida no servidor). */
+export function canCancelOccurrenceLocal(
+  occ: Pick<LocalOccurrence, 'createdByUserId'>,
+  profile: Pick<LocalProfile, 'userId' | 'activeChurchRole' | 'isPlatformAdmin'> | null | undefined,
+): boolean {
+  if (!profile || !profile.userId) return false;
+  if (profile.isPlatformAdmin) return true;
+  if (occ.createdByUserId && occ.createdByUserId === profile.userId) return true;
+  // Sem autor conhecido (registro antigo): apenas responsáveis/administradores/líderes.
+  return (OCCURRENCE_CANCEL_MANAGER_ROLES as readonly string[]).includes(profile.activeChurchRole ?? '');
+}
+
+/** Cancela a ocorrência localmente (funciona offline) e enfileira a sincronização. */
+export async function cancelOccurrenceLocal(
+  id: string,
+  reason?: string | null,
+  database: SosIgrejaDatabase = db,
+): Promise<LocalOccurrence> {
+  const now = new Date().toISOString();
+  return database.transaction(
+    'rw',
+    [database.profile, database.occurrences, database.occurrenceEvents, database.syncQueue],
+    async () => {
+      const existing = await database.occurrences.get(id);
+      const profile = await database.profile.get('current');
+      const scope = activeChurchScope(profile);
+      if (!existing || !scope || existing.churchId !== scope) {
+        throw new Error('Ocorrência não encontrada localmente.');
+      }
+      if (!canCancelOccurrenceLocal(existing, profile)) {
+        throw new Error(CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE);
+      }
+      if (existing.status === 'cancelada') return existing;
+
+      const isAuth = profile?.mode === 'authenticated' && Boolean(profile.activeChurchId);
+      const cleanReason = reason?.trim() || null;
+      const updated: LocalOccurrence = {
+        ...existing,
+        status: 'cancelada',
+        cancellationReason: cleanReason,
+        cancelledAt: now,
+        cancelledByUserId: profile?.userId ?? null,
+        version: existing.version + 1,
+        syncStatus: isAuth ? 'pending' : existing.syncStatus,
+        updatedAt: now,
+      };
+      const evt: LocalOccurrenceEvent = {
+        id: generateUuid(),
+        churchId: updated.churchId,
+        occurrenceId: updated.id,
+        eventType: 'occurrence.cancelled',
+        payload: { previousStatus: existing.status, newStatus: 'cancelada', reason: cleanReason },
+        serverSeq: 0,
+        syncStatus: isAuth ? 'pending' : 'synced',
+        createdAt: now,
+      };
+      await database.occurrences.put(updated);
+      await database.occurrenceEvents.put(evt);
+      await enqueueSyncIfAuthenticated(database, profile, {
+        entityType: 'occurrence',
+        entityId: updated.id,
+        operation: 'update',
+        payload: { ...updated },
+        baseVersion: existing.version,
+        now,
+      });
+      await enqueueSyncIfAuthenticated(database, profile, {
+        entityType: 'occurrence_event',
+        entityId: evt.id,
+        operation: 'create',
+        payload: { ...evt },
+        baseVersion: null,
+        now,
+      });
+      return updated;
     },
   );
 }

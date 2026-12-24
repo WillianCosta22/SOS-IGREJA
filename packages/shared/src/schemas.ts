@@ -246,6 +246,10 @@ export const createOccurrenceSchema = z.object({
   customProblemTitle: z.string().trim().max(160).nullable().optional(),
   equipmentId: uuidSchema.nullable().optional(),
   equipmentLabel: z.string().trim().max(160).nullable().optional(),
+  /** Equipamento do catálogo (equipment_catalog). */
+  equipmentCatalogId: uuidSchema.nullable().optional(),
+  /** Nome do equipamento escolhido no catálogo ou digitado pelo usuário. */
+  equipmentName: z.string().trim().max(160).nullable().optional(),
   sourceOccurrenceId: uuidSchema.nullable().optional(),
   originMode: z.enum(ORIGIN_MODES).default('authenticated'),
   description: z.string().trim().max(2000).default(''),
@@ -260,6 +264,9 @@ export const updateOccurrenceSchema = z.object({
   customProblemTitle: z.string().trim().max(160).nullable().optional(),
   equipmentId: uuidSchema.nullable().optional(),
   equipmentLabel: z.string().trim().max(160).nullable().optional(),
+  equipmentCatalogId: uuidSchema.nullable().optional(),
+  equipmentName: z.string().trim().max(160).nullable().optional(),
+  cancellationReason: z.string().trim().max(500).nullable().optional(),
   description: z.string().trim().max(2000).optional(),
   status: z.enum(OCCURRENCE_STATUSES).optional(),
   resolutionSummary: z.string().trim().max(1000).nullable().optional(),
@@ -274,6 +281,7 @@ export const aiSuggestSchema = z
     sectorId: uuidSchema.nullable().optional(),
     title: z.string().trim().max(300).nullable().optional(),
     description: z.string().trim().max(2000).default(''),
+    equipmentName: z.string().trim().max(160).nullable().optional(),
   })
   .refine((v) => (v.description?.length ?? 0) >= 5 || (v.title?.length ?? 0) >= 5, {
     message: 'Descreva o problema com pelo menos 5 caracteres para receber sugestões.',
@@ -456,3 +464,8 @@ export interface CatalogPayload {
   problems: ProblemDTO[];
   procedures: ProcedureDTO[];
 }
+
+export const cancelOccurrenceSchema = z.object({
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+export type CancelOccurrenceInput = z.infer<typeof cancelOccurrenceSchema>;

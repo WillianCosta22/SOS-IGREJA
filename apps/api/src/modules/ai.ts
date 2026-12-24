@@ -70,6 +70,7 @@ interface CandidateRow {
   problemTitle: string | null;
   customProblemTitle: string | null;
   equipmentLabel: string | null;
+  equipmentName: string | null;
   description: string;
   status: string;
   resolutionSummary: string | null;
@@ -78,13 +79,13 @@ interface CandidateRow {
 }
 
 function titleOf(r: CandidateRow): string {
-  return r.problemTitle ?? r.customProblemTitle ?? r.equipmentLabel ?? 'Ocorrência';
+  return r.problemTitle ?? r.customProblemTitle ?? r.equipmentName ?? r.equipmentLabel ?? 'Ocorrência';
 }
 
 function scoreCandidate(r: CandidateRow, sectorId: string | null, keywords: string[]): number {
   let score = 0;
   if (sectorId && r.sectorId === sectorId) score += 3;
-  const haystack = normalize([titleOf(r), r.equipmentLabel ?? '', r.description, r.resolutionSummary ?? ''].join(' '));
+  const haystack = normalize([titleOf(r), r.equipmentName ?? '', r.equipmentLabel ?? '', r.description, r.resolutionSummary ?? ''].join(' '));
   for (const kw of keywords) {
     if (haystack.includes(kw)) score += 2;
   }
@@ -154,6 +155,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
         problemTitle: problems.title,
         customProblemTitle: occurrences.customProblemTitle,
         equipmentLabel: occurrences.equipmentLabel,
+        equipmentName: occurrences.equipmentName,
         description: occurrences.description,
         status: occurrences.status,
         resolutionSummary: occurrences.resolutionSummary,
@@ -194,7 +196,8 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
 
     const title = (input.title ?? '').trim();
     const description = (input.description ?? '').trim();
-    const keywords = keywordsOf(title, description, sectorName);
+    const equipmentName = (input.equipmentName ?? '').trim();
+    const keywords = keywordsOf(title, description, equipmentName, sectorName);
 
     const ownRows = rankCandidates(await loadCandidates(eq(occurrences.churchId, input.churchId)), sectorId, keywords, 5);
     const communityRows = rankCandidates(await loadCandidates(ne(occurrences.churchId, input.churchId)), sectorId, keywords, 5);
@@ -260,6 +263,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
       const suggestion = await ai.service().generateTroubleshootingSuggestion({
         sectorName,
         title,
+        equipmentName: equipmentName || null,
         description,
         ownChurchHistory,
         anonymizedCommunityHistory: communityHistory,
@@ -319,7 +323,8 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
     try {
       rewrite = await ai.service().rewriteOccurrenceText({
         sectorName: sectorRow?.name ?? null,
-        title: problemTitle ?? occ.customProblemTitle ?? occ.equipmentLabel ?? '',
+        title: problemTitle ?? occ.customProblemTitle ?? occ.equipmentName ?? occ.equipmentLabel ?? '',
+        equipmentName: occ.equipmentName ?? occ.equipmentLabel ?? null,
         description: occ.description,
         solution: occ.resolutionSummary,
       });

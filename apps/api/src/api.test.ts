@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { SEED_IDS } from '@sos-igreja/shared';
+import { SEED_EQUIPMENT_CATALOG, SEED_IDS } from '@sos-igreja/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
@@ -21,6 +21,47 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
   let churchBId = '';
   let adminToken = '';
   let env!: ReturnType<typeof loadEnv>;
+
+  const promptsSent: string[] = [];
+  let geminiMode: 'ok' | '429' = 'ok';
+
+  function geminiResponse(payload: unknown): Response {
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  const mockFetch = async (url: string, init: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init.body)) as {
+      systemInstruction?: { parts: Array<{ text: string }> };
+      contents: Array<{ parts: Array<{ text: string }> }>;
+    };
+    const prompt =
+      (body.systemInstruction?.parts ?? []).map((p) => p.text).join('\n') +
+      '\n' +
+      body.contents.map((c) => c.parts.map((p) => p.text).join('\n')).join('\n');
+    promptsSent.push(prompt);
+    expect(String(url)).not.toContain('key=');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBeTruthy();
+    if (geminiMode === '429') {
+      return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
+    }
+    if (prompt.includes('rewrittenDescription')) {
+      return geminiResponse({
+        rewrittenDescription: 'Descrição reescrita de forma clara pela IA.',
+        rewrittenSolution: prompt.includes('(sem solução registrada)')
+          ? null
+          : 'Solução reescrita passo a passo pela IA.',
+      });
+    }
+    return geminiResponse({
+      summary: 'Provável problema de conexão ou alimentação do microfone.',
+      immediateSteps: ['Verifique o cabo.', 'Teste outra entrada da mesa.', 'Troque a pilha.'],
+      caution: null,
+    });
+  };
+
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
@@ -1028,46 +1069,6 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
   });
 
   describe('Assistente de IA (Gemini)', () => {
-    const promptsSent: string[] = [];
-    let geminiMode: 'ok' | '429' = 'ok';
-
-    function geminiResponse(payload: unknown): Response {
-      return new Response(
-        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-
-    const mockFetch = async (url: string, init: RequestInit): Promise<Response> => {
-      const body = JSON.parse(String(init.body)) as {
-        systemInstruction?: { parts: Array<{ text: string }> };
-        contents: Array<{ parts: Array<{ text: string }> }>;
-      };
-      const prompt =
-        (body.systemInstruction?.parts ?? []).map((p) => p.text).join('\n') +
-        '\n' +
-        body.contents.map((c) => c.parts.map((p) => p.text).join('\n')).join('\n');
-      promptsSent.push(prompt);
-      expect(String(url)).not.toContain('key=');
-      expect((init.headers as Record<string, string>)['x-goog-api-key']).toBeTruthy();
-      if (geminiMode === '429') {
-        return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
-      }
-      if (prompt.includes('rewrittenDescription')) {
-        return geminiResponse({
-          rewrittenDescription: 'Descrição reescrita de forma clara pela IA.',
-          rewrittenSolution: prompt.includes('(sem solução registrada)')
-            ? null
-            : 'Solução reescrita passo a passo pela IA.',
-        });
-      }
-      return geminiResponse({
-        summary: 'Provável problema de conexão ou alimentação do microfone.',
-        immediateSteps: ['Verifique o cabo.', 'Teste outra entrada da mesa.', 'Troque a pilha.'],
-        caution: null,
-      });
-    };
-
     let bOccId = '';
     let aOccId = '';
 
@@ -1267,4 +1268,308 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       setAiFetchForTests(null);
     });
   });
+
+  describe('Catálogo de equipamentos e equipamento da ocorrência', () => {
+    let keyboardOccId = '';
+    const teclado = () => SEED_EQUIPMENT_CATALOG.find((e) => e.slug === 'teclado-piano-digital')!;
+
+    it('GET /equipment e /equipment-catalog retornam o catálogo dos 6 setores', async () => {
+      const res = await app.inject({ method: 'GET', url: '/equipment' });
+      expect(res.statusCode).toBe(200);
+      const catalog = res.json().catalog as Array<{ name: string; sectorId: string }>;
+      expect(catalog.length).toBe(SEED_EQUIPMENT_CATALOG.length);
+      expect(catalog.length).toBeGreaterThanOrEqual(45);
+      const names = catalog.map((c) => c.name);
+      expect(names).toContain('Teclado / Piano digital');
+      expect(names).toContain('Violão');
+      expect(names.some((n) => n.startsWith('Mesa de som'))).toBe(true);
+      for (const sectorId of Object.values(SEED_IDS.sectors)) {
+        expect(catalog.some((c) => c.sectorId === sectorId)).toBe(true);
+      }
+      // Lista legada continua disponível em data
+      expect(Array.isArray(res.json().data)).toBe(true);
+
+      const filtered = await app.inject({
+        method: 'GET',
+        url: '/equipment-catalog?sectorId=' + SEED_IDS.sectors.sonorizacao,
+      });
+      expect(filtered.statusCode).toBe(200);
+      const items = filtered.json().data as Array<{ sectorId: string; name: string }>;
+      expect(items.length).toBeGreaterThanOrEqual(15);
+      expect(items.every((i) => i.sectorId === SEED_IDS.sectors.sonorizacao)).toBe(true);
+    });
+
+    it('cria ocorrência de teclado sem procedimento e sem "Microfone sem som", e sincroniza no pull', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          problemId: null,
+          customProblemTitle: 'Teclado sem som na caixa',
+          equipmentId: teclado().id,
+          equipmentName: 'Teclado / Piano digital',
+          description: 'Liguei o teclado, porém não está saindo som na caixa.',
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      const occ = res.json();
+      keyboardOccId = occ.id;
+      expect(occ.problemId).toBeNull();
+      expect(occ.equipmentName).toBe('Teclado / Piano digital');
+      expect(occ.equipmentCatalogId).toBe(teclado().id);
+      expect(occ.equipmentId).toBe(teclado().id);
+      expect(occ.customProblemTitle).toBe('Teclado sem som na caixa');
+
+      const detail = await app.inject({
+        method: 'GET',
+        url: '/occurrences/' + keyboardOccId,
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json().occurrence.equipmentName).toBe('Teclado / Piano digital');
+      expect(detail.json().occurrence.problemId).toBeNull();
+      expect(detail.json().sessions).toHaveLength(0);
+
+      const list = await app.inject({
+        method: 'GET',
+        url: '/occurrences?churchId=' + churchAId + '&search=teclado',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(list.json().data.some((o: { id: string }) => o.id === keyboardOccId)).toBe(true);
+
+      const pull = await app.inject({
+        method: 'GET',
+        url: '/sync/pull?churchId=' + churchAId + '&cursor=0&limit=200',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      const pulled = pull.json().occurrences.find((o: { id: string }) => o.id === keyboardOccId);
+      expect(pulled).toBeDefined();
+      expect(pulled.equipmentName).toBe('Teclado / Piano digital');
+      expect(pulled.problemId).toBeNull();
+    });
+
+    it('aceita equipamento personalizado digitado e push de sincronização com catálogo', async () => {
+      const custom = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          customProblemTitle: 'Pedestal caiu',
+          equipmentName: 'Pedestal girafa',
+        },
+      });
+      expect(custom.statusCode).toBe(201);
+      expect(custom.json().equipmentName).toBe('Pedestal girafa');
+      expect(custom.json().equipmentCatalogId).toBeNull();
+
+      const pushId = crypto.randomUUID();
+      const violao = SEED_EQUIPMENT_CATALOG.find((e) => e.slug === 'violao')!;
+      const push = await app.inject({
+        method: 'POST',
+        url: '/sync/push',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          operations: [
+            {
+              id: crypto.randomUUID(),
+              idempotencyKey: 'occ-violao-' + pushId,
+              entityType: 'occurrence',
+              entityId: pushId,
+              operation: 'create',
+              payload: {
+                sectorId: SEED_IDS.sectors.sonorizacao,
+                problemId: null,
+                customProblemTitle: 'Violão chiando',
+                equipmentCatalogId: violao.id,
+                equipmentName: 'Violão',
+              },
+              baseVersion: null,
+              clientUpdatedAt: new Date().toISOString(),
+            },
+          ],
+        },
+      });
+      expect(push.statusCode).toBe(200);
+      expect(push.json().results[0].status).toBe('applied');
+      expect(push.json().results[0].serverRecord.equipmentName).toBe('Violão');
+    });
+
+    it('POST /ai/suggest envia o equipmentName no prompt do Gemini', async () => {
+      env.GEMINI_API_KEY = 'test-gemini-key';
+      setAiFetchForTests(mockFetch);
+      promptsSent.length = 0;
+      const res = await app.inject({
+        method: 'POST',
+        url: '/ai/suggest',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          title: 'Sem som na caixa',
+          equipmentName: 'Teclado / Piano digital',
+          description: 'Liguei o teclado e não sai som.',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(promptsSent).toHaveLength(1);
+      expect(promptsSent[0]).toContain('Equipamento / dispositivo: Teclado / Piano digital');
+      setAiFetchForTests(null);
+    });
+  });
+
+  describe('Cancelamento de ocorrências', () => {
+    let volunteerToken = '';
+    let otherVolunteerToken = '';
+    let leaderToken = '';
+    let volunteerOccId = '';
+
+    async function addMember(email: string, role: string) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchAId + '/members',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { email, role },
+      });
+      expect([200, 201]).toContain(res.statusCode);
+    }
+
+    async function createOcc(token: string, title: string) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + token },
+        payload: { churchId: churchAId, sectorId: SEED_IDS.sectors.sonorizacao, customProblemTitle: title },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().id as string;
+    }
+
+    it('prepara voluntários e líder na Igreja Alfa', async () => {
+      const v1 = await registerAndVerify({ name: 'Voluntário Um', email: 'voluntario-um@teste.org', password: 'Password123!' });
+      volunteerToken = v1.json().accessToken;
+      const v2 = await registerAndVerify({ name: 'Voluntário Dois', email: 'voluntario-dois@teste.org', password: 'Password123!' });
+      otherVolunteerToken = v2.json().accessToken;
+      const l1 = await registerAndVerify({ name: 'Líder Som', email: 'lider-som@teste.org', password: 'Password123!' });
+      leaderToken = l1.json().accessToken;
+      await addMember('voluntario-um@teste.org', 'volunteer');
+      await addMember('voluntario-dois@teste.org', 'volunteer');
+      await addMember('lider-som@teste.org', 'leader');
+      volunteerOccId = await createOcc(volunteerToken, 'Retorno com chiado');
+    });
+
+    it('outro voluntário NÃO pode cancelar ocorrência que não abriu (403)', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + volunteerOccId + '/cancel',
+        headers: { authorization: 'Bearer ' + otherVolunteerToken },
+        payload: { reason: 'tentativa indevida' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().message ?? res.json().error?.message).toContain('Apenas quem abriu a ocorrência');
+
+      const patch = await app.inject({
+        method: 'PATCH',
+        url: '/occurrences/' + volunteerOccId,
+        headers: { authorization: 'Bearer ' + otherVolunteerToken },
+        payload: { status: 'cancelada' },
+      });
+      expect(patch.statusCode).toBe(403);
+
+      const detail = await app.inject({
+        method: 'GET',
+        url: '/occurrences/' + volunteerOccId,
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+      });
+      expect(detail.json().occurrence.status).toBe('em_andamento');
+    });
+
+    it('membro de outra igreja não pode cancelar (403)', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + volunteerOccId + '/cancel',
+        headers: { authorization: 'Bearer ' + tokenChurchB },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(403);
+    });
+
+    it('quem abriu a ocorrência pode cancelá-la', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + volunteerOccId + '/cancel',
+        headers: { authorization: 'Bearer ' + volunteerToken },
+        payload: { reason: 'Resolvido antes do culto' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().status).toBe('cancelada');
+      expect(res.json().cancellationReason).toBe('Resolvido antes do culto');
+
+      const detail = await app.inject({
+        method: 'GET',
+        url: '/occurrences/' + volunteerOccId,
+        headers: { authorization: 'Bearer ' + volunteerToken },
+      });
+      expect(detail.json().occurrence.status).toBe('cancelada');
+      expect(detail.json().events.some((e: { eventType: string }) => e.eventType === 'occurrence.cancelled')).toBe(true);
+    });
+
+    it('líder e responsável do grupo podem cancelar ocorrência de outro membro', async () => {
+      const occ1 = await createOcc(volunteerToken, 'Cabo P10 rompido');
+      const byLeader = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + occ1 + '/cancel',
+        headers: { authorization: 'Bearer ' + leaderToken },
+        payload: {},
+      });
+      expect(byLeader.statusCode).toBe(200);
+      expect(byLeader.json().status).toBe('cancelada');
+
+      const occ2 = await createOcc(otherVolunteerToken, 'Mesa de som travou');
+      const byOwner = await app.inject({
+        method: 'POST',
+        url: '/occurrences/' + occ2 + '/cancel',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: { reason: 'Duplicada' },
+      });
+      expect(byOwner.statusCode).toBe(200);
+      expect(byOwner.json().status).toBe('cancelada');
+    });
+
+    it('cancelamento offline via /sync/push respeita a permissão', async () => {
+      const occId = await createOcc(volunteerToken, 'Projetor piscando');
+      const pushCancel = (token: string, baseVersion: number) =>
+        app.inject({
+          method: 'POST',
+          url: '/sync/push',
+          headers: { authorization: 'Bearer ' + token },
+          payload: {
+            churchId: churchAId,
+            operations: [
+              {
+                id: crypto.randomUUID(),
+                idempotencyKey: 'cancel-' + crypto.randomUUID(),
+                entityType: 'occurrence',
+                entityId: occId,
+                operation: 'update',
+                payload: { status: 'cancelada', cancellationReason: 'Não é mais relevante' },
+                baseVersion,
+                clientUpdatedAt: new Date().toISOString(),
+              },
+            ],
+          },
+        });
+      const denied = await pushCancel(otherVolunteerToken, 1);
+      expect(denied.json().results[0].status).toBe('rejected');
+      const allowed = await pushCancel(volunteerToken, 1);
+      expect(allowed.json().results[0].status).toBe('applied');
+      expect(allowed.json().results[0].serverRecord.status).toBe('cancelada');
+    });
+  });
+
 });

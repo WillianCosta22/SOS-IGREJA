@@ -3,6 +3,7 @@ import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { DatabaseConnection } from '../db/client.js';
 import {
+  equipmentCatalog,
   equipment,
   problems,
   procedureOptions,
@@ -219,11 +220,36 @@ export function registerCatalogRoutes(app: FastifyInstance, conn: DatabaseConnec
     const conds = [isNull(equipment.deletedAt), eq(equipment.isActive, true), isNull(equipment.churchId)];
     if (q.sectorId) conds.push(eq(equipment.sectorId, q.sectorId));
     const rows = await db.select().from(equipment).where(and(...conds));
+    const catConds = [eq(equipmentCatalog.isActive, true)];
+    if (q.sectorId) catConds.push(eq(equipmentCatalog.sectorId, q.sectorId));
+    const catalogRows = await db
+      .select()
+      .from(equipmentCatalog)
+      .where(and(...catConds))
+      .orderBy(asc(equipmentCatalog.sortOrder), asc(equipmentCatalog.name));
     return {
       data: rows.map((e) => ({
         ...e,
         updatedAt: e.updatedAt.toISOString(),
       })),
+      // Catálogo completo de equipamentos/dispositivos por setor (tabela equipment_catalog)
+      catalog: catalogRows.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
+    };
+  });
+
+  app.get('/equipment-catalog', {
+    schema: { tags: ['Catálogo'], summary: 'Listar o catálogo de equipamentos e dispositivos por setor' },
+  }, async (request) => {
+    const q = request.query as { sectorId?: string };
+    const conds = [eq(equipmentCatalog.isActive, true)];
+    if (q.sectorId) conds.push(eq(equipmentCatalog.sectorId, q.sectorId));
+    const rows = await db
+      .select()
+      .from(equipmentCatalog)
+      .where(and(...conds))
+      .orderBy(asc(equipmentCatalog.sortOrder), asc(equipmentCatalog.name));
+    return {
+      data: rows.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
     };
   });
 

@@ -1,6 +1,8 @@
 import {
   buildInitialCatalogPayload,
   type EquipmentDTO,
+  type EquipmentCatalogDTO,
+  SEED_EQUIPMENT_CATALOG,
   type OccurrenceStatus,
   type OriginMode,
   type ProblemDTO,
@@ -40,6 +42,14 @@ export interface LocalOccurrence {
   customProblemTitle: string | null;
   equipmentId: string | null;
   equipmentLabel: string | null;
+  /** Equipamento do catálogo (equipment_catalog) escolhido ou detectado. */
+  equipmentCatalogId?: string | null;
+  /** Nome legível do equipamento (catálogo ou digitado). */
+  equipmentName?: string | null;
+  createdByUserId?: string | null;
+  cancellationReason?: string | null;
+  cancelledAt?: string | null;
+  cancelledByUserId?: string | null;
   sourceOccurrenceId: string | null;
   originMode: OriginMode;
   description: string;
@@ -146,6 +156,7 @@ export class SosIgrejaDatabase extends Dexie {
   profile!: Table<LocalProfile, string>;
   sectors!: Table<SectorDTO, string>;
   equipment!: Table<EquipmentDTO, string>;
+  equipmentCatalog!: Table<EquipmentCatalogDTO, string>;
   problems!: Table<ProblemDTO, string>;
   procedures!: Table<ProcedureDTO, string>;
   occurrences!: Table<LocalOccurrence, string>;
@@ -171,6 +182,9 @@ export class SosIgrejaDatabase extends Dexie {
       syncQueue: 'id, idempotencyKey, status, entityType, entityId, createdAt',
       syncConflicts: 'id, entityType, entityId, resolved, createdAt',
       meta: 'key',
+    });
+    this.version(2).stores({
+      equipmentCatalog: 'id, sectorId, slug, category, sortOrder',
     });
   }
 }
@@ -217,7 +231,15 @@ export async function ensureLocalBootstrap(
 
   await database.transaction(
     'rw',
-    [database.profile, database.sectors, database.equipment, database.problems, database.procedures, database.meta],
+    [
+      database.profile,
+      database.sectors,
+      database.equipment,
+      database.equipmentCatalog,
+      database.problems,
+      database.procedures,
+      database.meta,
+    ],
     async () => {
       const existingProfile = await database.profile.get('current');
       if (!existingProfile) {
@@ -246,6 +268,12 @@ export async function ensureLocalBootstrap(
         await database.procedures.bulkPut(seed.procedures);
         await database.meta.put({ key: 'catalogUpdatedAt', value: seed.generatedAt });
         await database.meta.put({ key: 'catalogSchemaVersion', value: String(seed.schemaVersion) });
+      }
+
+      // Catálogo de equipamentos disponível offline (dispositivos já instalados também recebem)
+      const equipmentCatalogCount = await database.equipmentCatalog.count();
+      if (equipmentCatalogCount === 0) {
+        await database.equipmentCatalog.bulkPut(SEED_EQUIPMENT_CATALOG);
       }
     },
   );

@@ -2,7 +2,11 @@ import {
   syncPullQuerySchema,
   syncPushSchema,
   type SyncPushResultItem,
+  CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE,
+  OCCURRENCE_STATUSES,
 } from '@sos-igreja/shared';
+import { canCancelOccurrence, serializeOccurrenceDates } from './occurrences.js';
+import { resolveEquipmentFields, serializeOccurrenceEquipment } from '../services/equipment.js';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { DatabaseConnection } from '../db/client.js';
@@ -15,6 +19,12 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireChurchAccess } from '../utils/authz.js';
 
+const STATUS_SET = new Set<string>(OCCURRENCE_STATUSES);
+function normalizeStatus(value: unknown): string {
+  const s = String(value ?? 'em_andamento');
+  return STATUS_SET.has(s) ? s : 'em_andamento';
+}
+
 export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnection): void {
   const { db } = conn;
 
@@ -26,7 +36,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
   }, async (request, reply) => {
     const user = await requireAuth(request, reply);
     const input = syncPushSchema.parse(request.body);
-    await requireChurchAccess(db, user, input.churchId);
+    const access = await requireChurchAccess(db, user, input.churchId);
 
     const results: SyncPushResultItem[] = [];
 
@@ -87,13 +97,27 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
                 sectorId: String(p.sectorId),
                 problemId: p.problemId ? String(p.problemId) : null,
                 customProblemTitle: p.customProblemTitle ? String(p.customProblemTitle) : null,
-                equipmentId: p.equipmentId ? String(p.equipmentId) : null,
-                equipmentLabel: p.equipmentLabel ? String(p.equipmentLabel) : null,
+                ...(await resolveEquipmentFields(
+                  db,
+                  {
+                    equipmentId: p.equipmentId ? String(p.equipmentId) : null,
+                    equipmentCatalogId:
+                      p.equipmentCatalogId !== undefined
+                        ? p.equipmentCatalogId
+                          ? String(p.equipmentCatalogId)
+                          : null
+                        : undefined,
+                    equipmentName:
+                      p.equipmentName !== undefined ? (p.equipmentName ? String(p.equipmentName) : null) : undefined,
+                    equipmentLabel: p.equipmentLabel ? String(p.equipmentLabel) : null,
+                  },
+                  'create',
+                )),
                 createdByUserId: user.sub,
                 sourceOccurrenceId: p.sourceOccurrenceId ? String(p.sourceOccurrenceId) : null,
                 originMode: p.originMode === 'local' ? 'local' : 'authenticated',
                 description: String(p.description ?? ''),
-                status: String(p.status ?? 'em_andamento'),
+                status: normalizeStatus(p.status),
                 resolutionSummary: p.resolutionSummary ? String(p.resolutionSummary) : null,
                 occurredAt: p.occurredAt ? new Date(String(p.occurredAt)) : new Date(),
                 version: 1,
@@ -119,14 +143,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               entityId: op.entityId,
               status: 'applied',
               ...resObj,
-              serverRecord: inserted[0]
-                ? {
-                    ...inserted[0],
-                    occurredAt: inserted[0].occurredAt.toISOString(),
-                    createdAt: inserted[0].createdAt.toISOString(),
-                    updatedAt: inserted[0].updatedAt.toISOString(),
-                  }
-                : undefined,
+              serverRecord: inserted[0] ? serializeOccurrenceDates(inserted[0]) : undefined,
             });
             continue;
           }
@@ -181,20 +198,51 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               continue;
             }
 
+            const wantsCancel =
+              op.operation !== 'delete' && p.status !== undefined && String(p.status) === 'cancelada' && existing.status !== 'cancelada';
+            if (wantsCancel && !canCancelOccurrence(existing, user, access.role)) {
+              results.push({
+                operationId: op.id,
+                idempotencyKey: op.idempotencyKey,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                status: 'rejected',
+                error: CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE,
+                serverVersion: existing.version,
+                serverRecord: serializeOccurrenceDates(existing),
+              });
+              continue;
+            }
+            const syncEqFields = await resolveEquipmentFields(
+              db,
+              {
+                equipmentId: p.equipmentId !== undefined ? (p.equipmentId ? String(p.equipmentId) : null) : undefined,
+                equipmentCatalogId:
+                  p.equipmentCatalogId !== undefined ? (p.equipmentCatalogId ? String(p.equipmentCatalogId) : null) : undefined,
+                equipmentName: p.equipmentName !== undefined ? (p.equipmentName ? String(p.equipmentName) : null) : undefined,
+                equipmentLabel: p.equipmentLabel !== undefined ? (p.equipmentLabel ? String(p.equipmentLabel) : null) : undefined,
+              },
+              'update',
+            );
             const seq = await conn.nextServerSeq();
             const newVersion = existing.version + 1;
             const updated = await db
               .update(occurrences)
               .set({
                 ...(p.problemId !== undefined ? { problemId: p.problemId ? String(p.problemId) : null } : {}),
+                ...syncEqFields,
+                ...(wantsCancel
+                  ? {
+                      cancelledAt: new Date(),
+                      cancelledByUserId: user.sub,
+                      cancellationReason: p.cancellationReason ? String(p.cancellationReason).slice(0, 500) : null,
+                    }
+                  : {}),
                 ...(p.customProblemTitle !== undefined
                   ? { customProblemTitle: p.customProblemTitle ? String(p.customProblemTitle) : null }
                   : {}),
-                ...(p.equipmentLabel !== undefined
-                  ? { equipmentLabel: p.equipmentLabel ? String(p.equipmentLabel) : null }
-                  : {}),
                 ...(p.description !== undefined ? { description: String(p.description) } : {}),
-                ...(p.status !== undefined ? { status: String(p.status) } : {}),
+                ...(p.status !== undefined ? { status: normalizeStatus(p.status) } : {}),
                 ...(p.resolutionSummary !== undefined
                   ? { resolutionSummary: p.resolutionSummary ? String(p.resolutionSummary) : null }
                   : {}),
@@ -230,14 +278,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               entityId: op.entityId,
               status: 'applied',
               ...resObj,
-              serverRecord: updated[0]
-                ? {
-                    ...updated[0],
-                    occurredAt: updated[0].occurredAt.toISOString(),
-                    createdAt: updated[0].createdAt.toISOString(),
-                    updatedAt: updated[0].updatedAt.toISOString(),
-                  }
-                : undefined,
+              serverRecord: updated[0] ? serializeOccurrenceDates(updated[0]) : undefined,
             });
             continue;
           }
@@ -568,6 +609,8 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
       serverTime: new Date().toISOString(),
       occurrences: occRows.map((r) => ({
         ...r,
+        ...serializeOccurrenceEquipment(r),
+        cancelledAt: r.cancelledAt ? r.cancelledAt.toISOString() : null,
         serverSeq: Number(r.serverSeq),
         occurredAt: r.occurredAt.toISOString(),
         createdAt: r.createdAt.toISOString(),

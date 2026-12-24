@@ -1,4 +1,6 @@
 import {
+  occurrenceDisplayTitle,
+  occurrenceEquipmentName,
   OCCURRENCE_STATUSES,
   OCCURRENCE_STATUS_LABELS,
   type OccurrenceStatus,
@@ -46,6 +48,7 @@ export function HistoryPage() {
         probTitle.toLowerCase().includes(term) ||
         (occ.customProblemTitle ?? '').toLowerCase().includes(term) ||
         (occ.equipmentLabel ?? '').toLowerCase().includes(term) ||
+        (occ.equipmentName ?? '').toLowerCase().includes(term) ||
         occ.description.toLowerCase().includes(term)
       );
     });
@@ -156,7 +159,8 @@ export function HistoryPage() {
             {filtered.map((occ) => {
               const sector = sectors.find((s) => s.id === occ.sectorId);
               const prob = problems.find((p) => p.id === occ.problemId);
-              const title = prob?.title ?? occ.customProblemTitle ?? 'Ocorrência';
+              const title = occurrenceDisplayTitle(occ, prob?.title);
+              const equipmentName = occurrenceEquipmentName(occ);
               return (
                 <button
                   key={occ.id}
@@ -171,7 +175,14 @@ export function HistoryPage() {
                         {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
                       </p>
                     </div>
-                    <OccurrenceStatusBadge status={occ.status} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <OccurrenceStatusBadge status={occ.status} />
+                      {equipmentName && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EAF2FC] text-[#0A58CA]">
+                          {equipmentName}
+                        </span>
+                      )}
+                    </div>
                     {(occ.resolutionSummary || occ.description) && (
                       <p className="text-sm text-slate-600 line-clamp-2 leading-snug">
                         {occ.resolutionSummary || occ.description}
