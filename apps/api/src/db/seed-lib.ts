@@ -169,6 +169,7 @@ export async function seedBootstrapAdmin(
     email: normalizedEmail,
     passwordHash,
     isPlatformAdmin: true,
+    emailVerifiedAt: new Date(),
   });
   return true;
 }

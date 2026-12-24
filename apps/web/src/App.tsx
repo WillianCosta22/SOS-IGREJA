@@ -5,6 +5,9 @@ import { AppProvider, useApp } from './context/AppContext';
 import { AccountPage } from './pages/AccountPage';
 import { AdminPage } from './pages/AdminPage';
 import { DiagnosticPage } from './pages/DiagnosticPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { NewOccurrencePage } from './pages/NewOccurrencePage';
@@ -48,6 +51,9 @@ function AppRoutes({
       <Route path="/boas-vindas" element={<WelcomePage />} />
       <Route path="/acesso-simplificado" element={<Navigate to="/conta" replace />} />
       <Route path="/conta" element={<AccountPage />} />
+      <Route path="/verificar-email" element={<VerifyEmailPage />} />
+      <Route path="/esqueci-senha" element={<ForgotPasswordPage />} />
+      <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
 
       {/* Guided Diagnostic (no bottom nav for full focus during worship service) */}
       <Route

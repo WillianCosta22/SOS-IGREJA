@@ -201,3 +201,115 @@ export async function apiRequest<T>(
 }
 
 export { API_BASE };
+
+// ---------- Validação de e-mail e recuperação de senha ----------
+
+export interface AuthChurchSummary {
+  id: string;
+  name: string;
+  slug?: string;
+  city?: string | null;
+  state?: string | null;
+  logoUrl?: string | null;
+  role: string;
+}
+
+export interface AuthUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  isPlatformAdmin: boolean;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUserSummary;
+  churches: AuthChurchSummary[];
+  accessToken: string;
+  refreshToken: string;
+  expiresAt?: string;
+}
+
+export interface RegisterPendingResponse {
+  requiresEmailVerification: true;
+  email: string;
+  emailDelivered: boolean;
+  message: string;
+}
+
+export function registerAccount(input: {
+  name: string;
+  email: string;
+  password: string;
+  churchName?: string;
+}): Promise<RegisterPendingResponse> {
+  return apiRequest<RegisterPendingResponse>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(input),
+    skipAuth: true,
+  });
+}
+
+export function loginAccount(email: string, password: string): Promise<AuthSessionResponse> {
+  return apiRequest<AuthSessionResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+    skipAuth: true,
+  });
+}
+
+export function verifyEmail(email: string, code: string): Promise<AuthSessionResponse> {
+  return apiRequest<AuthSessionResponse>('/auth/verify-email', {
+    method: 'POST',
+    body: JSON.stringify({ email, code }),
+    skipAuth: true,
+  });
+}
+
+export function resendVerification(
+  email: string,
+): Promise<{ ok: true; message: string; emailDelivered?: boolean }> {
+  return apiRequest('/auth/resend-verification', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+    skipAuth: true,
+  });
+}
+
+export function forgotPassword(email: string): Promise<{ ok: true; message: string }> {
+  return apiRequest('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+    skipAuth: true,
+  });
+}
+
+export function resetPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<{ ok: true; message: string }> {
+  return apiRequest('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ email, code, newPassword }),
+    skipAuth: true,
+  });
+}
+
+/** Lê retryAfterSeconds dos detalhes de um erro 429 da API. */
+export function getRetryAfterSeconds(err: unknown): number | null {
+  if (err instanceof ApiError && err.details && typeof err.details === 'object') {
+    const value = (err.details as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+/** Lê o e-mail informado pela API quando o login exige confirmação de e-mail. */
+export function getEmailNotVerifiedAddress(err: unknown): string | null {
+  if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
+    const details = err.details as { email?: unknown } | undefined;
+    return typeof details?.email === 'string' ? details.email : '';
+  }
+  return null;
+}

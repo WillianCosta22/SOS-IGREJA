@@ -51,6 +51,20 @@ const envSchema = z.object({
   ADMIN_NAME: z.string().optional().default(''),
   ADMIN_EMAIL: z.string().optional().default(''),
   ADMIN_PASSWORD: z.string().optional().default(''),
+  // Envio de e-mails transacionais (validação de e-mail e recuperação de senha)
+  EMAIL_PROVIDER: z.string().optional().default(''),
+  EMAIL_FROM: z.string().optional().default(''),
+  EMAIL_FROM_NAME: z.string().optional().default('SOS Igreja'),
+  BREVO_API_KEY: z.string().optional().default(''),
+  RESEND_API_KEY: z.string().optional().default(''),
+  SMTP_HOST: z.string().optional().default(''),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === '' ? undefined : v === 'true' || v === '1')),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
 });
 
 export type Env = z.infer<typeof envSchema>;

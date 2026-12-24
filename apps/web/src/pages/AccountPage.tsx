@@ -22,7 +22,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ImageUploadField } from '../components/ImageUploadField';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
-import { apiRequest, getStoredTokens, setStoredTokens } from '../services/api';
+import {
+  apiRequest,
+  getEmailNotVerifiedAddress,
+  getStoredTokens,
+  setStoredTokens,
+} from '../services/api';
+import { Link } from 'react-router-dom';
 
 interface AuthChurch {
   id: string;
@@ -92,8 +98,8 @@ export function AccountPage() {
   const { profile, isAuthenticated, isOnline, updateProfile, triggerSync } = useApp();
 
   const initialTabParam = searchParams.get('tab');
-  const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(
-    initialTabParam === 'register' || initialTabParam === 'forgot' ? initialTabParam : 'login',
+  const [tab, setTab] = useState<'login' | 'register'>(
+    initialTabParam === 'register' ? 'register' : 'login',
   );
   const [name, setName] = useState(profile.displayName);
   const [email, setEmail] = useState('');
@@ -101,7 +107,12 @@ export function AccountPage() {
   const [churchName, setChurchName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState(
+    searchParams.get('senha') === 'redefinida'
+      ? 'Senha redefinida com sucesso. Agora você pode entrar com a nova senha.'
+      : '',
+  );
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState('');
 
   // Authenticated church hub state
   const [pendingAuth, setPendingAuth] = useState<AuthResponse | null>(null);
@@ -248,6 +259,7 @@ export function AccountPage() {
     e.preventDefault();
     setError('');
     setInfoMsg('');
+    setPendingVerificationEmail('');
     setLoading(true);
     try {
       const endpoint = tab === 'login' ? '/auth/login' : '/auth/register';
@@ -255,6 +267,17 @@ export function AccountPage() {
         tab === 'login'
           ? { email, password }
           : { name, email, password, ...(churchName.trim() ? { churchName: churchName.trim() } : {}) };
+
+      if (tab === 'register') {
+        const pending = await apiRequest<{ requiresEmailVerification?: boolean; email?: string }>(
+          endpoint,
+          { method: 'POST', body: JSON.stringify(body), skipAuth: true },
+        );
+        const targetEmail = (pending.email ?? email).trim().toLowerCase();
+        navigate('/verificar-email?email=' + encodeURIComponent(targetEmail));
+        return;
+      }
+
       const auth = await apiRequest<AuthResponse>(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -274,26 +297,14 @@ export function AccountPage() {
         await finalizeAuth(auth, auth.churches[0] ?? null, false);
       }
     } catch (err) {
+      const notVerifiedEmail = getEmailNotVerifiedAddress(err);
+      if (notVerifiedEmail !== null) {
+        const targetEmail = (notVerifiedEmail || email).trim().toLowerCase();
+        setPendingVerificationEmail(targetEmail);
+        setError('Confirme seu e-mail para continuar. Enviamos um código de 6 dígitos para você.');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Erro ao autenticar.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleForgot(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    setInfoMsg('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ message: string }>('/auth/forgot-password', {
-        method: 'POST',
-        body: JSON.stringify({ email }),
-        skipAuth: true,
-      });
-      setInfoMsg(res.message);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao solicitar recuperação.');
     } finally {
       setLoading(false);
     }
@@ -442,8 +453,8 @@ export function AccountPage() {
           </div>
         ) : !pendingAuth ? (
           <>
-            <div className="grid grid-cols-3 p-1 bg-slate-200/70 rounded-2xl text-xs font-bold">
-              {(['login', 'register', 'forgot'] as const).map((t) => (
+            <div className="grid grid-cols-2 p-1 bg-slate-200/70 rounded-2xl text-xs font-bold">
+              {(['login', 'register'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -456,14 +467,25 @@ export function AccountPage() {
                     tab === t ? 'bg-white text-[#102A4C] shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  {t === 'login' ? 'Entrar' : t === 'register' ? 'Criar conta' : 'Recuperar'}
+                  {t === 'login' ? 'Entrar' : 'Criar conta'}
                 </button>
               ))}
             </div>
 
             {error && (
-              <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700 font-medium">
-                {error}
+              <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700 font-medium space-y-2">
+                <p>{error}</p>
+                {pendingVerificationEmail && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate('/verificar-email?email=' + encodeURIComponent(pendingVerificationEmail))
+                    }
+                    className="h-9 px-3 rounded-lg bg-[#102A4C] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Confirmar meu e-mail
+                  </button>
+                )}
               </div>
             )}
             {infoMsg && (
@@ -472,7 +494,8 @@ export function AccountPage() {
               </div>
             )}
 
-            {tab !== 'forgot' ? (
+            {(
+              <>
               <form
                 onSubmit={(e) => void handleLoginOrRegister(e)}
                 className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xs"
@@ -546,31 +569,19 @@ export function AccountPage() {
                       ? 'Entrar na conta'
                       : 'Criar conta gratuita'}
                 </button>
+
+                {tab === 'login' && (
+                  <div className="text-center">
+                    <Link
+                      to={'/esqueci-senha' + (email.trim() ? '?email=' + encodeURIComponent(email.trim().toLowerCase()) : '')}
+                      className="text-sm font-semibold text-[#0A58CA] hover:underline"
+                    >
+                      Esqueci minha senha
+                    </Link>
+                  </div>
+                )}
               </form>
-            ) : (
-              <form
-                onSubmit={(e) => void handleForgot(e)}
-                className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xs"
-              >
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Informe seu e-mail cadastrado para solicitar a redefinição de senha.
-                </p>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="voce@suaigreja.org"
-                  className="w-full h-12 px-4 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
-                />
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full h-12 rounded-xl bg-[#102A4C] text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
-                >
-                  {loading ? 'Enviando...' : 'Solicitar recuperação'}
-                </button>
-              </form>
+              </>
             )}
 
             <div className="rounded-2xl bg-white border border-slate-200 p-4 flex items-start gap-3 text-xs text-slate-600">

@@ -73,10 +73,27 @@ export const forgotPasswordSchema = z.object({
   email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
 });
 
+const emailCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Informe o código de 6 dígitos enviado por e-mail.');
+
+export const verifyEmailSchema = z.object({
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+  code: emailCodeSchema,
+});
+export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+});
+
 export const resetPasswordSchema = z.object({
-  token: z.string().min(16),
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+  code: emailCodeSchema,
   newPassword: z.string().min(8, 'A nova senha deve ter pelo menos 8 caracteres.').max(128),
 });
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
 export const updateProfileSchema = z
   .object({

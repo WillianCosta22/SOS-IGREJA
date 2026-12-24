@@ -6,6 +6,9 @@ import { buildApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { createDatabaseConnection, runMigrations, type DatabaseConnection } from './db/client.js';
 import { seedBootstrapAdmin, seedCatalog } from './db/seed-lib.js';
+import { getLastCapturedEmailCode } from './services/mailer.js';
+import { authEmailTokens, users } from './db/schema.js';
+import { eq } from 'drizzle-orm';
 
 describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincronização', () => {
   let conn: DatabaseConnection;
@@ -37,6 +40,36 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
     await conn.close();
   });
 
+  /** Cadastra, confirma o e-mail com o código capturado pelo mailer de teste e devolve a sessão. */
+  async function registerAndVerify(payload: Record<string, unknown>) {
+    const reg = await app.inject({ method: 'POST', url: '/auth/register', payload });
+    expect(reg.statusCode).toBe(201);
+    expect(reg.json().requiresEmailVerification).toBe(true);
+    expect(reg.json().accessToken).toBeUndefined();
+    const email = String(payload.email).toLowerCase();
+    const code = getLastCapturedEmailCode(email, 'verify_email');
+    expect(code).toMatch(/^\d{6}$/);
+    const ver = await app.inject({
+      method: 'POST',
+      url: '/auth/verify-email',
+      payload: { email, code },
+    });
+    expect(ver.statusCode).toBe(200);
+    return ver;
+  }
+
+  async function backdateCodes(email: string, seconds: number) {
+    const rows = await conn.db.select({ id: users.id }).from(users).where(eq(users.email, email));
+    const userId = rows[0]!.id;
+    const tokens = await conn.db.select().from(authEmailTokens).where(eq(authEmailTokens.userId, userId));
+    for (const t of tokens) {
+      await conn.db
+        .update(authEmailTokens)
+        .set({ createdAt: new Date(t.createdAt.getTime() - seconds * 1000) })
+        .where(eq(authEmailTokens.id, t.id));
+    }
+  }
+
   it('GET /health retorna ok e banco conectado', async () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
@@ -59,31 +92,23 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
   });
 
   it('Cadastro e login de duas igrejas independentes (A e B)', async () => {
-    const regA = await app.inject({
-      method: 'POST',
-      url: '/auth/register',
-      payload: {
+    const regA = await registerAndVerify({
         name: 'Operador A',
         email: 'operador-a@teste.org',
         password: 'Password123!',
         churchName: 'Igreja Alfa',
-      },
     });
-    expect(regA.statusCode).toBe(201);
+    expect(regA.statusCode).toBe(200);
     tokenChurchA = regA.json().accessToken;
     churchAId = regA.json().churches[0].id;
 
-    const regB = await app.inject({
-      method: 'POST',
-      url: '/auth/register',
-      payload: {
+    const regB = await registerAndVerify({
         name: 'Operador B',
         email: 'operador-b@teste.org',
         password: 'Password123!',
         churchName: 'Igreja Beta',
-      },
     });
-    expect(regB.statusCode).toBe(201);
+    expect(regB.statusCode).toBe(200);
     tokenChurchB = regB.json().accessToken;
     churchBId = regB.json().churches[0].id;
     expect(churchAId).not.toBe(churchBId);
@@ -422,17 +447,13 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
     // Novo voluntário cadastra-se SEM igreja e com foto de perfil
-    const regVol = await app.inject({
-      method: 'POST',
-      url: '/auth/register',
-      payload: {
+    const regVol = await registerAndVerify({
         name: 'Voluntário Novo',
         email: 'voluntario-novo@teste.org',
         password: 'Password123!',
         avatarUrl: validLogo,
-      },
     });
-    expect(regVol.statusCode).toBe(201);
+    expect(regVol.statusCode).toBe(200);
     expect(regVol.json().churches).toHaveLength(0);
     const volToken = regVol.json().accessToken;
 
@@ -548,14 +569,10 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
     expect(volCannotLogo.statusCode).toBe(403);
 
     // Fluxo de cancelamento e recusa com segundo usuário
-    const regVol2 = await app.inject({
-      method: 'POST',
-      url: '/auth/register',
-      payload: {
+    const regVol2 = await registerAndVerify({
         name: 'Visitante Dois',
         email: 'visitante-dois@teste.org',
         password: 'Password123!',
-      },
     });
     const vol2Token = regVol2.json().accessToken;
 
@@ -600,5 +617,299 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       headers: { authorization: `Bearer ${vol2Token}` },
     });
     expect(vol2Churches.json().data).toHaveLength(0);
+  });
+
+  describe('Validação de e-mail e recuperação de senha', () => {
+    const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
+
+    it('Cadastro exige confirmação: login bloqueado, código confirma e login passa a funcionar', async () => {
+      const email = 'novo-usuario@teste.org';
+      const reg = await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Novo Usuário', email, password: 'Password123!' },
+      });
+      expect(reg.statusCode).toBe(201);
+      expect(reg.json().requiresEmailVerification).toBe(true);
+      expect(reg.json().email).toBe(email);
+      expect(reg.json().accessToken).toBeUndefined();
+      expect(reg.json().refreshToken).toBeUndefined();
+      expect(JSON.stringify(reg.json())).not.toContain(getLastCapturedEmailCode(email, 'verify_email'));
+
+      const blocked = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'Password123!' },
+      });
+      expect(blocked.statusCode).toBe(403);
+      expect(blocked.json().error.code).toBe('EMAIL_NOT_VERIFIED');
+      expect(blocked.json().error.details.email).toBe(email);
+
+      // Senha errada continua sendo 401 (não revela estado de confirmação)
+      const wrongPass = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'SenhaErrada123' },
+      });
+      expect(wrongPass.statusCode).toBe(401);
+
+      // E-mail já verificado não pode ser recadastrado
+      const code = getLastCapturedEmailCode(email, 'verify_email')!;
+      const bad = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code: wrongCode(code) },
+      });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error.code).toBe('INVALID_VERIFICATION_CODE');
+
+      const ver = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code },
+      });
+      expect(ver.statusCode).toBe(200);
+      expect(ver.json().accessToken).toBeTruthy();
+      expect(ver.json().refreshToken).toBeTruthy();
+      expect(ver.json().user.email).toBe(email);
+
+      const me = await app.inject({
+        method: 'GET',
+        url: '/users/me',
+        headers: { authorization: 'Bearer ' + ver.json().accessToken },
+      });
+      expect(me.statusCode).toBe(200);
+
+      const login = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'Password123!' },
+      });
+      expect(login.statusCode).toBe(200);
+      const me2 = await app.inject({
+        method: 'GET',
+        url: '/users/me',
+        headers: { authorization: 'Bearer ' + login.json().accessToken },
+      });
+      expect(me2.statusCode).toBe(200);
+
+      const dup = await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Outro', email, password: 'Password123!' },
+      });
+      expect(dup.statusCode).toBe(409);
+
+      // Código já usado não pode ser reutilizado
+      const reuse = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code },
+      });
+      expect(reuse.statusCode).toBe(409);
+    });
+
+    it('Recadastro de conta não confirmada atualiza dados; reenvio respeita intervalo e invalida código anterior', async () => {
+      const email = 'reenvio@teste.org';
+      await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Primeiro Nome', email, password: 'Password123!' },
+      });
+      const firstCode = getLastCapturedEmailCode(email, 'verify_email')!;
+
+      // Reenvio imediato: intervalo de 60s
+      const tooSoon = await app.inject({
+        method: 'POST',
+        url: '/auth/resend-verification',
+        payload: { email },
+      });
+      expect(tooSoon.statusCode).toBe(429);
+      expect(tooSoon.json().error.details.retryAfterSeconds).toBeGreaterThan(0);
+
+      // Recadastro dentro do intervalo não dispara novo envio
+      const again = await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Nome Corrigido', email, password: 'OutraSenha123!' },
+      });
+      expect(again.statusCode).toBe(201);
+      expect(getLastCapturedEmailCode(email, 'verify_email')).toBe(firstCode);
+
+      await backdateCodes(email, 61);
+      const resent = await app.inject({
+        method: 'POST',
+        url: '/auth/resend-verification',
+        payload: { email },
+      });
+      expect(resent.statusCode).toBe(200);
+      const secondCode = getLastCapturedEmailCode(email, 'verify_email')!;
+
+      if (secondCode !== firstCode) {
+        const oldCode = await app.inject({
+          method: 'POST',
+          url: '/auth/verify-email',
+          payload: { email, code: firstCode },
+        });
+        expect(oldCode.statusCode).toBe(400);
+      }
+
+      const ok = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code: secondCode },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().user.name).toBe('Nome Corrigido');
+
+      // A senha do recadastro é a válida
+      const login = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'OutraSenha123!' },
+      });
+      expect(login.statusCode).toBe(200);
+
+      // E-mail desconhecido: resposta genérica
+      const unknown = await app.inject({
+        method: 'POST',
+        url: '/auth/resend-verification',
+        payload: { email: 'ninguem@teste.org' },
+      });
+      expect(unknown.statusCode).toBe(200);
+    });
+
+    it('Código de confirmação é invalidado após 5 tentativas incorretas', async () => {
+      const email = 'tentativas@teste.org';
+      await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Tentativas', email, password: 'Password123!' },
+      });
+      const code = getLastCapturedEmailCode(email, 'verify_email')!;
+      for (let i = 0; i < 4; i += 1) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/auth/verify-email',
+          payload: { email, code: wrongCode(code) },
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.json().error.code).toBe('INVALID_VERIFICATION_CODE');
+      }
+      const fifth = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code: wrongCode(code) },
+      });
+      expect(fifth.statusCode).toBe(400);
+      expect(fifth.json().error.code).toBe('TOO_MANY_ATTEMPTS');
+
+      const correctAfter = await app.inject({
+        method: 'POST',
+        url: '/auth/verify-email',
+        payload: { email, code },
+      });
+      expect(correctAfter.statusCode).toBe(400);
+    });
+
+    it('Recuperação de senha: código redefine senha, revoga sessões e a senha antiga deixa de funcionar', async () => {
+      const email = 'recuperar@teste.org';
+      const session = await registerAndVerify({ name: 'Recuperar', email, password: 'SenhaAntiga123' });
+      const oldRefresh = session.json().refreshToken as string;
+
+      const unknown = await app.inject({
+        method: 'POST',
+        url: '/auth/forgot-password',
+        payload: { email: 'ninguem2@teste.org' },
+      });
+      expect(unknown.statusCode).toBe(200);
+
+      const forgot = await app.inject({
+        method: 'POST',
+        url: '/auth/forgot-password',
+        payload: { email },
+      });
+      expect(forgot.statusCode).toBe(200);
+      expect(forgot.json().message).toBe('Se o e-mail estiver cadastrado, enviamos um código de recuperação.');
+      expect(forgot.json().devResetToken).toBeUndefined();
+      expect(unknown.json().message).toBe(forgot.json().message);
+      const resetCode = getLastCapturedEmailCode(email, 'reset_password')!;
+      expect(resetCode).toMatch(/^\d{6}$/);
+      expect(JSON.stringify(forgot.json())).not.toContain(resetCode);
+
+      const badReset = await app.inject({
+        method: 'POST',
+        url: '/auth/reset-password',
+        payload: { email, code: wrongCode(resetCode), newPassword: 'SenhaNova12345' },
+      });
+      expect(badReset.statusCode).toBe(400);
+
+      const shortPass = await app.inject({
+        method: 'POST',
+        url: '/auth/reset-password',
+        payload: { email, code: resetCode, newPassword: 'curta' },
+      });
+      expect(shortPass.statusCode).toBe(400);
+
+      const reset = await app.inject({
+        method: 'POST',
+        url: '/auth/reset-password',
+        payload: { email, code: resetCode, newPassword: 'SenhaNova12345' },
+      });
+      expect(reset.statusCode).toBe(200);
+      expect(reset.json().message).toBe('Senha redefinida com sucesso. Agora você pode entrar com a nova senha.');
+
+      const refreshOld = await app.inject({
+        method: 'POST',
+        url: '/auth/refresh',
+        payload: { refreshToken: oldRefresh },
+      });
+      expect(refreshOld.statusCode).toBe(401);
+
+      const oldLogin = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'SenhaAntiga123' },
+      });
+      expect(oldLogin.statusCode).toBe(401);
+
+      const newLogin = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'SenhaNova12345' },
+      });
+      expect(newLogin.statusCode).toBe(200);
+
+      // Código de recuperação não pode ser reutilizado
+      const reuse = await app.inject({
+        method: 'POST',
+        url: '/auth/reset-password',
+        payload: { email, code: resetCode, newPassword: 'OutraSenha999' },
+      });
+      expect(reuse.statusCode).toBe(400);
+    });
+
+    it('Recuperação de senha também confirma e-mail de conta pendente', async () => {
+      const email = 'pendente-reset@teste.org';
+      await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name: 'Pendente', email, password: 'Password123!' },
+      });
+      await app.inject({ method: 'POST', url: '/auth/forgot-password', payload: { email } });
+      const resetCode = getLastCapturedEmailCode(email, 'reset_password')!;
+      const reset = await app.inject({
+        method: 'POST',
+        url: '/auth/reset-password',
+        payload: { email, code: resetCode, newPassword: 'SenhaNova12345' },
+      });
+      expect(reset.statusCode).toBe(200);
+      const login = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email, password: 'SenhaNova12345' },
+      });
+      expect(login.statusCode).toBe(200);
+    });
   });
 });

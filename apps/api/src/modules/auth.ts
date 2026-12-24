@@ -5,29 +5,41 @@ import {
   migrateLocalDataSchema,
   refreshSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
+  verifyEmailSchema,
   updateAvatarSchema,
   updateProfileSchema,
 } from '@sos-igreja/shared';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Env } from '../config/env.js';
 import type { DatabaseConnection } from '../db/client.js';
 import {
   auditLogs,
+  authEmailTokens,
   churches,
   churchMemberships,
   diagnosticAnswers,
   diagnosticSessions,
   occurrenceEvents,
   occurrences,
-  passwordResetTokens,
   refreshTokens,
   syncOperations,
   users,
 } from '../db/schema.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
 import { generateOpaqueToken, hashPassword, sha256Hex, slugify, verifyPassword } from '../utils/security.js';
+import {
+  buildAuthEmail,
+  captureEmailForTests,
+  sendEmail,
+  type EmailPurpose,
+} from '../services/mailer.js';
+
+const EMAIL_CODE_TTL_MINUTES = 30;
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
+const EMAIL_RESEND_COOLDOWN_SECONDS = 60;
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -85,76 +97,229 @@ export function registerAuthRoutes(
     return rows;
   }
 
+  type EmailTokenUser = { id: string; email: string; name: string };
+
+  function hashEmailCode(userId: string, purpose: EmailPurpose, code: string): string {
+    return crypto
+      .createHmac('sha256', env.JWT_SECRET)
+      .update(`${purpose}:${userId}:${code}`)
+      .digest('hex');
+  }
+
+  function generateNumericCode(): string {
+    return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  }
+
+  async function invalidateUnusedCodes(userId: string, purpose: EmailPurpose) {
+    await db
+      .update(authEmailTokens)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(authEmailTokens.userId, userId),
+          eq(authEmailTokens.purpose, purpose),
+          isNull(authEmailTokens.usedAt),
+        ),
+      );
+  }
+
+  /** Segundos restantes do intervalo mínimo entre envios (0 = pode enviar). */
+  async function resendCooldownRemaining(userId: string, purpose: EmailPurpose): Promise<number> {
+    const rows = await db
+      .select({ createdAt: authEmailTokens.createdAt })
+      .from(authEmailTokens)
+      .where(and(eq(authEmailTokens.userId, userId), eq(authEmailTokens.purpose, purpose)))
+      .orderBy(desc(authEmailTokens.createdAt))
+      .limit(1);
+    const last = rows[0]?.createdAt;
+    if (!last) return 0;
+    const elapsed = (Date.now() - last.getTime()) / 1000;
+    return elapsed >= EMAIL_RESEND_COOLDOWN_SECONDS
+      ? 0
+      : Math.ceil(EMAIL_RESEND_COOLDOWN_SECONDS - elapsed);
+  }
+
+  /** Gera um novo código de 6 dígitos, invalida os anteriores e envia o e-mail. */
+  async function issueAndSendEmailCode(
+    user: EmailTokenUser,
+    purpose: EmailPurpose,
+    log: FastifyInstance['log'],
+  ): Promise<boolean> {
+    const code = generateNumericCode();
+    await invalidateUnusedCodes(user.id, purpose);
+    await db.insert(authEmailTokens).values({
+      userId: user.id,
+      purpose,
+      tokenHash: hashEmailCode(user.id, purpose, code),
+      expiresAt: new Date(Date.now() + EMAIL_CODE_TTL_MINUTES * 60 * 1000),
+    });
+    const message = buildAuthEmail({
+      purpose,
+      name: user.name,
+      email: user.email,
+      code,
+      appPublicUrl: env.APP_PUBLIC_URL,
+      minutes: EMAIL_CODE_TTL_MINUTES,
+    });
+    captureEmailForTests(env, user.email, purpose, code, message.subject);
+    const result = await sendEmail(env, message, log);
+    return result.delivered;
+  }
+
+  type CodeCheckResult =
+    | { ok: true; tokenId: string }
+    | { ok: false; reason: 'invalid' | 'too_many_attempts' };
+
+  async function checkEmailCode(
+    userId: string,
+    purpose: EmailPurpose,
+    code: string,
+  ): Promise<CodeCheckResult> {
+    const rows = await db
+      .select()
+      .from(authEmailTokens)
+      .where(
+        and(
+          eq(authEmailTokens.userId, userId),
+          eq(authEmailTokens.purpose, purpose),
+          isNull(authEmailTokens.usedAt),
+        ),
+      )
+      .orderBy(desc(authEmailTokens.createdAt))
+      .limit(1);
+    const token = rows[0];
+    if (!token || token.expiresAt.getTime() <= Date.now()) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (token.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+      await db
+        .update(authEmailTokens)
+        .set({ usedAt: new Date() })
+        .where(eq(authEmailTokens.id, token.id));
+      return { ok: false, reason: 'too_many_attempts' };
+    }
+    const expected = Buffer.from(token.tokenHash, 'hex');
+    const actual = Buffer.from(hashEmailCode(userId, purpose, code), 'hex');
+    const matches = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    if (!matches) {
+      const attempts = token.attempts + 1;
+      const exhausted = attempts >= EMAIL_CODE_MAX_ATTEMPTS;
+      await db
+        .update(authEmailTokens)
+        .set({ attempts, ...(exhausted ? { usedAt: new Date() } : {}) })
+        .where(eq(authEmailTokens.id, token.id));
+      return { ok: false, reason: exhausted ? 'too_many_attempts' : 'invalid' };
+    }
+    return { ok: true, tokenId: token.id };
+  }
+
+  function codeError(result: { reason: 'invalid' | 'too_many_attempts' }, kind: EmailPurpose) {
+    if (result.reason === 'too_many_attempts') {
+      return new AppError(
+        400,
+        'TOO_MANY_ATTEMPTS',
+        'Muitas tentativas incorretas. Solicite um novo código.',
+      );
+    }
+    return new AppError(
+      400,
+      kind === 'verify_email' ? 'INVALID_VERIFICATION_CODE' : 'INVALID_RESET_CODE',
+      'Código inválido ou expirado. Confira o código ou solicite um novo.',
+    );
+  }
+
   app.post('/auth/register', {
     config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
     schema: { tags: ['Autenticação'], summary: 'Criar nova conta e opcionalmente igreja inicial' },
   }, async (request, reply) => {
     const input = registerSchema.parse(request.body);
-    const existing = await db
-      .select({ id: users.id })
+    const existingRows = await db
+      .select()
       .from(users)
       .where(eq(users.email, input.email));
-    if (existing.length > 0) {
+    const existing = existingRows[0];
+    if (existing && (existing.emailVerifiedAt || existing.deletedAt)) {
       throw new AppError(409, 'EMAIL_EXISTS', 'Este e-mail já está cadastrado.');
     }
 
     const passwordHash = await hashPassword(input.password);
-    const createdUsers = await db
-      .insert(users)
-      .values({
-        name: input.name,
-        email: input.email,
-        passwordHash,
-        avatarUrl: input.avatarUrl ?? null,
-        isPlatformAdmin: false,
-      })
-      .returning({
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        avatarUrl: users.avatarUrl,
-        isPlatformAdmin: users.isPlatformAdmin,
-      });
+    let user: EmailTokenUser;
 
-    const user = createdUsers[0]!;
-
-    if (input.churchName) {
-      const baseSlug = slugify(input.churchName) || 'igreja';
-      const uniqueSlug = `${baseSlug}-${crypto.randomBytes(3).toString('hex')}`;
-      const insertedChurch = await db
-        .insert(churches)
-        .values({
-          name: input.churchName,
-          slug: uniqueSlug,
-          city: input.churchCity ?? null,
-          state: input.churchState?.toUpperCase() ?? null,
-          logoUrl: input.churchLogoUrl ?? null,
+    if (existing) {
+      // Conta criada antes, mas nunca confirmada: atualiza os dados e reenvia o código.
+      const updated = await db
+        .update(users)
+        .set({
+          name: input.name,
+          passwordHash,
+          ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
+          updatedAt: new Date(),
         })
-        .returning({ id: churches.id });
-      const churchId = insertedChurch[0]!.id;
-      await db.insert(churchMemberships).values({
-        churchId,
-        userId: user.id,
-        role: 'owner',
-        isActive: true,
-      });
+        .where(eq(users.id, existing.id))
+        .returning({ id: users.id, name: users.name, email: users.email });
+      user = updated[0]!;
+    } else {
+      const createdUsers = await db
+        .insert(users)
+        .values({
+          name: input.name,
+          email: input.email,
+          passwordHash,
+          avatarUrl: input.avatarUrl ?? null,
+          isPlatformAdmin: false,
+          emailVerifiedAt: null,
+        })
+        .returning({ id: users.id, name: users.name, email: users.email });
+      user = createdUsers[0]!;
     }
 
-    const tokens = await issueSessionTokens(user, request.headers['user-agent']);
-    const userChurches = await getUserChurches(user.id);
+    if (input.churchName) {
+      const owned = await getUserChurches(user.id);
+      if (owned.length === 0) {
+        const baseSlug = slugify(input.churchName) || 'igreja';
+        const uniqueSlug = `${baseSlug}-${crypto.randomBytes(3).toString('hex')}`;
+        const insertedChurch = await db
+          .insert(churches)
+          .values({
+            name: input.churchName,
+            slug: uniqueSlug,
+            city: input.churchCity ?? null,
+            state: input.churchState?.toUpperCase() ?? null,
+            logoUrl: input.churchLogoUrl ?? null,
+          })
+          .returning({ id: churches.id });
+        const churchId = insertedChurch[0]!.id;
+        await db.insert(churchMemberships).values({
+          churchId,
+          userId: user.id,
+          role: 'owner',
+          isActive: true,
+        });
+      }
+    }
 
     await db.insert(auditLogs).values({
       actorUserId: user.id,
-      action: 'user.registered',
+      action: existing ? 'user.registration_restarted' : 'user.registered',
       entityType: 'user',
       entityId: user.id,
       metadata: { hasChurch: Boolean(input.churchName) },
     });
 
+    // Respeita o intervalo mínimo entre envios para a mesma conta.
+    const cooldown = existing ? await resendCooldownRemaining(user.id, 'verify_email') : 0;
+    let emailDelivered = false;
+    if (cooldown === 0) {
+      emailDelivered = await issueAndSendEmailCode(user, 'verify_email', request.log);
+    }
+
     reply.code(201).send({
-      user,
-      churches: userChurches,
-      ...tokens,
+      requiresEmailVerification: true,
+      email: user.email,
+      emailDelivered,
+      message: emailDelivered
+        ? 'Conta criada! Enviamos um código de 6 dígitos para o seu e-mail. Confirme para ativar sua conta.'
+        : 'Conta criada! Confirme seu e-mail com o código de 6 dígitos. Se o e-mail não chegar, toque em "Reenviar código".',
     });
   });
 
@@ -175,6 +340,12 @@ export function registerAuthRoutes(
     const ok = await verifyPassword(input.password, user.passwordHash);
     if (!ok) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'E-mail ou senha incorretos.');
+    }
+
+    if (!user.emailVerifiedAt) {
+      throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Confirme seu e-mail para continuar.', {
+        email: user.email,
+      });
     }
 
     const safeUser = {
@@ -229,6 +400,9 @@ export function registerAuthRoutes(
     if (!user) {
       throw new AppError(401, 'INVALID_REFRESH', 'Usuário não encontrado.');
     }
+    if (!user.emailVerifiedAt) {
+      throw new AppError(401, 'INVALID_REFRESH', 'Sessão expirada. Faça login novamente.');
+    }
 
     const safeUser = {
       id: user.id,
@@ -256,75 +430,164 @@ export function registerAuthRoutes(
     return { ok: true };
   });
 
+  app.post('/auth/verify-email', {
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    schema: { tags: ['Autenticação'], summary: 'Confirmar e-mail com código de 6 dígitos' },
+  }, async (request) => {
+    const input = verifyEmailSchema.parse(request.body);
+    const rows = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, input.email), isNull(users.deletedAt)));
+    const user = rows[0];
+    if (!user) {
+      throw new AppError(400, 'INVALID_VERIFICATION_CODE', 'Código inválido ou expirado. Confira o código ou solicite um novo.');
+    }
+
+    if (user.emailVerifiedAt) {
+      throw new AppError(409, 'EMAIL_ALREADY_VERIFIED', 'Este e-mail já foi confirmado. Entre com seu e-mail e senha.');
+    }
+
+    const check = await checkEmailCode(user.id, 'verify_email', input.code);
+    if (!check.ok) throw codeError(check, 'verify_email');
+
+    const now = new Date();
+    await db
+      .update(users)
+      .set({ emailVerifiedAt: now, updatedAt: now })
+      .where(eq(users.id, user.id));
+    await db
+      .update(authEmailTokens)
+      .set({ usedAt: now })
+      .where(eq(authEmailTokens.id, check.tokenId));
+
+    await db.insert(auditLogs).values({
+      actorUserId: user.id,
+      action: 'user.email_verified',
+      entityType: 'user',
+      entityId: user.id,
+      metadata: {},
+    });
+
+    const safeUser = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      avatarUrl: user.avatarUrl,
+      isPlatformAdmin: user.isPlatformAdmin,
+    };
+    const tokens = await issueSessionTokens(safeUser, request.headers['user-agent']);
+    const userChurches = await getUserChurches(user.id);
+
+    return {
+      user: safeUser,
+      churches: userChurches,
+      ...tokens,
+    };
+  });
+
+  app.post('/auth/resend-verification', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    schema: { tags: ['Autenticação'], summary: 'Reenviar código de confirmação de e-mail' },
+  }, async (request) => {
+    const { email } = resendVerificationSchema.parse(request.body);
+    const generic = {
+      ok: true,
+      message: 'Se houver uma conta pendente de confirmação com este e-mail, enviamos um novo código.',
+    };
+    const rows = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt)));
+    const user = rows[0];
+    if (!user || user.emailVerifiedAt) return generic;
+
+    const cooldown = await resendCooldownRemaining(user.id, 'verify_email');
+    if (cooldown > 0) {
+      throw new AppError(
+        429,
+        'RESEND_COOLDOWN',
+        `Aguarde ${cooldown} segundo${cooldown === 1 ? '' : 's'} para pedir um novo código.`,
+        { retryAfterSeconds: cooldown },
+      );
+    }
+
+    const emailDelivered = await issueAndSendEmailCode(user, 'verify_email', request.log);
+    return { ...generic, emailDelivered };
+  });
+
   app.post('/auth/forgot-password', {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
-    schema: { tags: ['Autenticação'], summary: 'Solicitar recuperação de senha' },
+    schema: { tags: ['Autenticação'], summary: 'Solicitar código de recuperação de senha' },
   }, async (request) => {
     const { email } = forgotPasswordSchema.parse(request.body);
     const rows = await db
-      .select({ id: users.id })
+      .select()
       .from(users)
       .where(and(eq(users.email, email), isNull(users.deletedAt)));
+    const user = rows[0];
 
-    let devResetToken: string | undefined;
-    if (rows[0]) {
-      const rawToken = generateOpaqueToken(32);
-      const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-      await db.insert(passwordResetTokens).values({
-        userId: rows[0].id,
-        tokenHash: sha256Hex(rawToken),
-        expiresAt,
-      });
-      if (env.NODE_ENV !== 'production') {
-        devResetToken = rawToken;
+    if (user) {
+      const cooldown = await resendCooldownRemaining(user.id, 'reset_password');
+      if (cooldown === 0) {
+        await issueAndSendEmailCode(user, 'reset_password', request.log);
       }
-      // Em produção, envie o link por provedor de e-mail transacional configurado via ambiente.
     }
 
     return {
       ok: true,
-      message:
-        'Se este e-mail estiver cadastrado, enviaremos instruções para redefinir sua senha.',
-      ...(devResetToken ? { devResetToken } : {}),
+      message: 'Se o e-mail estiver cadastrado, enviamos um código de recuperação.',
     };
   });
 
   app.post('/auth/reset-password', {
-    schema: { tags: ['Autenticação'], summary: 'Redefinir senha com token válido' },
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    schema: { tags: ['Autenticação'], summary: 'Redefinir senha com código de 6 dígitos' },
   }, async (request) => {
-    const { token, newPassword } = resetPasswordSchema.parse(request.body);
-    const hash = sha256Hex(token);
+    const { email, code, newPassword } = resetPasswordSchema.parse(request.body);
     const rows = await db
       .select()
-      .from(passwordResetTokens)
-      .where(
-        and(
-          eq(passwordResetTokens.tokenHash, hash),
-          isNull(passwordResetTokens.usedAt),
-          gt(passwordResetTokens.expiresAt, new Date()),
-        ),
-      );
-    const reset = rows[0];
-    if (!reset) {
-      throw new AppError(400, 'INVALID_RESET_TOKEN', 'Link de recuperação inválido ou expirado.');
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt)));
+    const user = rows[0];
+    if (!user) {
+      throw new AppError(400, 'INVALID_RESET_CODE', 'Código inválido ou expirado. Confira o código ou solicite um novo.');
     }
 
+    const check = await checkEmailCode(user.id, 'reset_password', code);
+    if (!check.ok) throw codeError(check, 'reset_password');
+
+    const now = new Date();
     const newHash = await hashPassword(newPassword);
     await db
       .update(users)
-      .set({ passwordHash: newHash, updatedAt: new Date() })
-      .where(eq(users.id, reset.userId));
+      .set({
+        passwordHash: newHash,
+        // Quem provou acesso à caixa de e-mail também confirma o e-mail.
+        emailVerifiedAt: user.emailVerifiedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(users.id, user.id));
     await db
-      .update(passwordResetTokens)
-      .set({ usedAt: new Date() })
-      .where(eq(passwordResetTokens.id, reset.id));
-    // Revoke active refresh tokens on password change
+      .update(authEmailTokens)
+      .set({ usedAt: now })
+      .where(eq(authEmailTokens.id, check.tokenId));
+    await invalidateUnusedCodes(user.id, 'reset_password');
+    // Revoga todas as sessões existentes após troca de senha
     await db
       .update(refreshTokens)
-      .set({ revokedAt: new Date() })
-      .where(and(eq(refreshTokens.userId, reset.userId), isNull(refreshTokens.revokedAt)));
+      .set({ revokedAt: now })
+      .where(and(eq(refreshTokens.userId, user.id), isNull(refreshTokens.revokedAt)));
 
-    return { ok: true };
+    await db.insert(auditLogs).values({
+      actorUserId: user.id,
+      action: 'user.password_reset',
+      entityType: 'user',
+      entityId: user.id,
+      metadata: {},
+    });
+
+    return { ok: true, message: 'Senha redefinida com sucesso. Agora você pode entrar com a nova senha.' };
   });
 
   app.get('/users/me', {

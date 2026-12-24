@@ -55,6 +55,13 @@ export async function buildApp(conn: DatabaseConnection, env: Env): Promise<Fast
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
+  if (env.NODE_ENV === 'test') {
+    // Testes automatizados exercitam muitas chamadas de autenticação em sequência.
+    app.addHook('onRoute', (routeOptions) => {
+      routeOptions.config = { ...(routeOptions.config ?? {}), rateLimit: false };
+    });
+  }
+
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX,
     timeWindow: env.RATE_LIMIT_TIME_WINDOW_MS,
