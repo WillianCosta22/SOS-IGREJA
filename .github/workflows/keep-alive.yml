@@ -1,0 +1,14 @@
+name: Keep-alive da API
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping leve na API (sem consultar o banco)
+        run: curl -fsS --retry 2 --max-time 45 https://sos-igreja-api.onrender.com/ping

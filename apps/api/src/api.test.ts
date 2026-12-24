@@ -80,6 +80,19 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
     expect(body.database.connected).toBe(true);
   });
 
+  it('GET /ping e HEAD /ping respondem 200 sem autenticação', async () => {
+    const res = await app.inject({ method: 'GET', url: '/ping' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe('sos-igreja-api');
+    expect(typeof body.timestamp).toBe('string');
+
+    const head = await app.inject({ method: 'HEAD', url: '/ping' });
+    expect(head.statusCode).toBe(200);
+    expect(head.body).toBe('');
+  });
+
   it('GET /sectors e /procedures retornam catálogo inicial com etapas e ramificações', async () => {
     const sRes = await app.inject({ method: 'GET', url: '/sectors' });
     expect(sRes.statusCode).toBe(200);

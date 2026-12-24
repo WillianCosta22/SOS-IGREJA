@@ -157,6 +157,18 @@ export async function buildApp(conn: DatabaseConnection, env: Env): Promise<Fast
     }
   });
 
+  // Keep-alive leve para monitores externos (cron-job.org, UptimeRobot, GitHub Actions).
+  // Não consulta o banco, para que o Neon possa hibernar e não gastar as horas gratuitas de compute.
+  app.route({
+    method: ['GET', 'HEAD'],
+    url: '/ping',
+    schema: { tags: ['Saúde'], summary: 'Keep-alive leve da API (sem consultar o banco de dados)' },
+    handler: async (_request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { ok: true, service: 'sos-igreja-api', timestamp: new Date().toISOString() };
+    },
+  });
+
   registerAuthRoutes(app, conn, env);
   registerChurchRoutes(app, conn);
   registerCatalogRoutes(app, conn);
