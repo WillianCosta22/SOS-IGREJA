@@ -8,18 +8,24 @@ import { ClipboardList, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DynamicIcon } from '../components/Icons';
-import { db } from '../db/local-db';
+import { useApp } from '../context/AppContext';
+import { filterRecordsForActiveScope, db } from '../db/local-db';
 import { computeSectorInsights } from '../db/repositories';
 
 export function SectorsPage() {
   const navigate = useNavigate();
+  const { profile } = useApp();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'todos' | SectorCategory>('todos');
 
   const sectors = useLiveQuery(() => db.sectors.orderBy('sortOrder').toArray(), [], []);
   const problems = useLiveQuery(() => db.problems.toArray(), [], []);
   const equipment = useLiveQuery(() => db.equipment.toArray(), [], []);
-  const occurrences = useLiveQuery(() => db.occurrences.filter((o) => !o.deletedAt).toArray(), [], []);
+  const allOccurrences = useLiveQuery(() => db.occurrences.filter((o) => !o.deletedAt).toArray(), [], []);
+  const occurrences = useMemo(
+    () => filterRecordsForActiveScope(allOccurrences, profile),
+    [allOccurrences, profile],
+  );
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();

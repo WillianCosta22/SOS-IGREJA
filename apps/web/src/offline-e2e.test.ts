@@ -2,7 +2,18 @@ import 'fake-indexeddb/auto';
 import { SEED_IDS } from '@sos-igreja/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isSessionAuthenticated } from './context/AppContext';
-import { DEFAULT_PROFILE, SosIgrejaDatabase, ensureLocalBootstrap } from './db/local-db';
+import {
+  DEFAULT_PROFILE,
+  SosIgrejaDatabase,
+  applyLocalDataScopeTransition,
+  ensureLocalBootstrap,
+  filterRecordsForActiveScope,
+  isRecordInActiveScope,
+  type LocalDiagnosticSession,
+  type LocalOccurrence,
+  type LocalProfile,
+} from './db/local-db';
+import { resetLocalDataIfDifferentUser as resetLocalDataIfDifferentUserRaw } from './utils/auth-session';
 import {
   completeDiagnosticSessionLocal,
   computeSectorInsights,
@@ -61,7 +72,7 @@ describe('Fluxo obrigatório offline-first (IndexedDB + Dexie)', () => {
       mode: 'authenticated',
       userId: '80000000-0000-4000-8000-000000000001',
       userEmail: 'voluntario@igreja.org',
-      activeChurchId: null,
+      activeChurchId: '90000000-0000-4000-8000-000000000001',
       onboardingCompleted: true,
     });
 
@@ -128,7 +139,7 @@ describe('Fluxo obrigatório offline-first (IndexedDB + Dexie)', () => {
     const updatedOcc = await db2.occurrences.get(occurrence.id);
     expect(updatedOcc?.status).toBe('resolvido');
     expect(updatedOcc?.resolutionSummary).toContain('pilhas');
-    expect(updatedOcc?.originMode).toBe('local');
+    expect(updatedOcc?.originMode).toBe('authenticated');
 
     // Adiciona uma ocorrência mais recente em andamento para validar distinção
     const pendingOcc = await createOccurrenceLocal(
@@ -245,5 +256,212 @@ describe('Fluxo obrigatório offline-first (IndexedDB + Dexie)', () => {
     expect(expiredSpy).toHaveBeenCalledTimes(1);
 
     unsub();
+  });
+});
+
+async function resetLocalDataIfDifferentUser(userId: string, database: SosIgrejaDatabase) {
+  return resetLocalDataIfDifferentUserRaw(userId, database);
+}
+
+describe('Isolamento de dados por igreja/usuário no dispositivo', () => {
+  const USER_A = '80000000-0000-4000-8000-00000000000a';
+  const USER_B = '80000000-0000-4000-8000-00000000000b';
+  const CHURCH_1 = '90000000-0000-4000-8000-000000000001';
+  const CHURCH_2 = '90000000-0000-4000-8000-000000000002';
+
+  function occ(id: string, churchId: string | null): LocalOccurrence {
+    const now = new Date().toISOString();
+    return {
+      id,
+      churchId,
+      sectorId: SEED_IDS.sectors.sonorizacao,
+      problemId: null,
+      customProblemTitle: 'Problema ' + id,
+      equipmentId: null,
+      equipmentLabel: null,
+      sourceOccurrenceId: null,
+      originMode: churchId ? 'authenticated' : 'local',
+      description: '',
+      status: 'em_andamento',
+      resolutionSummary: null,
+      occurredAt: now,
+      version: 1,
+      serverSeq: 0,
+      syncStatus: 'synced',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+  }
+
+  function sess(id: string, occurrenceId: string, churchId: string | null): LocalDiagnosticSession {
+    const now = new Date().toISOString();
+    return {
+      id,
+      churchId,
+      occurrenceId,
+      procedureId: SEED_IDS.procedures.microfoneSemSom,
+      procedureVersionId: 'v1',
+      status: 'interrompido',
+      currentStepKey: 'etapa_1_ligado',
+      result: null,
+      resultNotes: null,
+      startedAt: now,
+      completedAt: null,
+      version: 1,
+      serverSeq: 0,
+      syncStatus: 'synced',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+  }
+
+  async function seedChurch1Data(testDb: SosIgrejaDatabase) {
+    await testDb.occurrences.bulkPut([occ('a1', CHURCH_1), occ('a2', CHURCH_1), occ('legacy', null)]);
+    await testDb.diagnosticSessions.bulkPut([sess('s1', 'a1', CHURCH_1), sess('s0', 'legacy', null)]);
+    await testDb.meta.put({ key: `syncCursor:${CHURCH_1}`, value: '42' });
+    await testDb.meta.put({ key: 'lastSyncAt', value: new Date().toISOString() });
+  }
+
+  const profileA: LocalProfile = {
+    ...DEFAULT_PROFILE,
+    mode: 'authenticated',
+    userId: USER_A,
+    activeChurchId: CHURCH_1,
+    onboardingCompleted: true,
+  };
+
+  it('logout limpa ocorrências, diagnósticos e metadados de sync, mantendo o catálogo', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_logout_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    await testDb.profile.put(profileA);
+    await seedChurch1Data(testDb);
+
+    // logout => perfil volta para 'none'
+    const loggedOut: LocalProfile = { ...DEFAULT_PROFILE, mode: 'none' };
+    await applyLocalDataScopeTransition(profileA, loggedOut, testDb);
+    await testDb.profile.put(loggedOut);
+
+    expect(await testDb.occurrences.count()).toBe(0);
+    expect(await testDb.diagnosticSessions.count()).toBe(0);
+    expect(await testDb.meta.get(`syncCursor:${CHURCH_1}`)).toBeUndefined();
+    expect(await testDb.sectors.count()).toBe(6);
+    testDb.close();
+  });
+
+  it('usuário A (igreja 1) sai e usuário B sem igreja aprovada/solicitação pendente entra: vê 0 ocorrências', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_switch_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    // Estado legado: A usou o app antes da correção e os dados ficaram no dispositivo após sair
+    await testDb.profile.put({ ...DEFAULT_PROFILE, mode: 'none' });
+    await seedChurch1Data(testDb);
+
+    // B faz login/verifica e-mail: conta diferente da anterior => limpa
+    expect(await resetLocalDataIfDifferentUser(USER_B, testDb)).toBe(true);
+    const profileB: LocalProfile = {
+      ...DEFAULT_PROFILE,
+      mode: 'authenticated',
+      userId: USER_B,
+      activeChurchId: null, // solicitação pendente, ainda não aprovado
+      onboardingCompleted: true,
+    };
+    await applyLocalDataScopeTransition(await testDb.profile.get('current'), profileB, testDb);
+    await testDb.profile.put(profileB);
+
+    const visibleOccs = filterRecordsForActiveScope(await testDb.occurrences.toArray(), profileB);
+    const visibleSessions = filterRecordsForActiveScope(
+      await testDb.diagnosticSessions.toArray(),
+      profileB,
+    );
+    expect(visibleOccs).toHaveLength(0);
+    expect(visibleSessions).toHaveLength(0);
+    expect(await testDb.occurrences.count()).toBe(0);
+    testDb.close();
+  });
+
+  it('dispositivo já afetado: ao abrir o app, perfil sem igreja ativa remove sobras de outra conta', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_boot_${Date.now()}`);
+    await testDb.profile.put({
+      ...DEFAULT_PROFILE,
+      mode: 'authenticated',
+      userId: USER_B,
+      activeChurchId: null,
+      onboardingCompleted: true,
+    });
+    await seedChurch1Data(testDb);
+
+    const loaded = await ensureLocalBootstrap(testDb);
+    expect(loaded.userId).toBe(USER_B);
+    expect(await testDb.occurrences.count()).toBe(0);
+    expect(await testDb.diagnosticSessions.count()).toBe(0);
+    expect(filterRecordsForActiveScope([occ('a1', CHURCH_1)], loaded)).toHaveLength(0);
+    testDb.close();
+  });
+
+  it('leituras são filtradas pela igreja ativa mesmo se sobrar dado de outra igreja', async () => {
+    const rows = [occ('a1', CHURCH_1), occ('b1', CHURCH_2), occ('legacy', null)];
+    expect(filterRecordsForActiveScope(rows, profileA).map((o) => o.id)).toEqual(['a1']);
+    expect(
+      filterRecordsForActiveScope(rows, { ...profileA, activeChurchId: CHURCH_2 }).map((o) => o.id),
+    ).toEqual(['b1']);
+    expect(filterRecordsForActiveScope(rows, { ...profileA, activeChurchId: null })).toHaveLength(0);
+    expect(filterRecordsForActiveScope(rows, { ...profileA, mode: 'none' })).toHaveLength(0);
+    expect(isRecordInActiveScope(occ('b1', CHURCH_2), profileA)).toBe(false);
+    expect(isRecordInActiveScope(occ('a1', CHURCH_1), profileA)).toBe(true);
+  });
+
+  it('trocar a igreja ativa da igreja 1 para a igreja 2 (ou null) não vaza dados da igreja 1', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_church_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    await testDb.profile.put(profileA);
+    await seedChurch1Data(testDb);
+
+    const toChurch2: LocalProfile = { ...profileA, activeChurchId: CHURCH_2 };
+    await applyLocalDataScopeTransition(profileA, toChurch2, testDb);
+    expect(await testDb.occurrences.count()).toBe(0);
+    expect(await testDb.diagnosticSessions.count()).toBe(0);
+    expect(await testDb.meta.get(`syncCursor:${CHURCH_1}`)).toBeUndefined();
+
+    await seedChurch1Data(testDb);
+    const toNull: LocalProfile = { ...profileA, activeChurchId: null };
+    await applyLocalDataScopeTransition(profileA, toNull, testDb);
+    expect(await testDb.occurrences.count()).toBe(0);
+    testDb.close();
+  });
+
+  it('mesmo usuário aprovado em uma igreja (null -> igreja) mantém apenas dados dessa igreja', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_approve_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    const pending: LocalProfile = { ...profileA, activeChurchId: null };
+    await testDb.profile.put(pending);
+    await testDb.occurrences.bulkPut([occ('a1', CHURCH_1), occ('b1', CHURCH_2), occ('legacy', null)]);
+
+    await applyLocalDataScopeTransition(pending, profileA, testDb);
+    const ids = (await testDb.occurrences.toArray()).map((o: LocalOccurrence) => o.id);
+    expect(ids).toEqual(['a1']);
+    testDb.close();
+  });
+
+  it('mesmo usuário reabrindo sessão não perde seus dados offline', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_same_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    await testDb.profile.put(profileA);
+    await testDb.occurrences.bulkPut([occ('a1', CHURCH_1), occ('a2', CHURCH_1)]);
+    expect(await resetLocalDataIfDifferentUser(USER_A, testDb)).toBe(false);
+    const loaded = await ensureLocalBootstrap(testDb);
+    expect(filterRecordsForActiveScope(await testDb.occurrences.toArray(), loaded)).toHaveLength(2);
+    testDb.close();
+  });
+
+  it('não permite registrar ocorrência sem igreja ativa aprovada', async () => {
+    const testDb = new SosIgrejaDatabase(`sos_iso_create_${Date.now()}`);
+    await ensureLocalBootstrap(testDb);
+    await testDb.profile.put({ ...profileA, userId: USER_B, activeChurchId: null });
+    await expect(
+      createOccurrenceLocal({ sectorId: SEED_IDS.sectors.sonorizacao, description: 'x' }, testDb),
+    ).rejects.toThrow(/igreja/);
+    expect(await testDb.occurrences.count()).toBe(0);
+    testDb.close();
   });
 });

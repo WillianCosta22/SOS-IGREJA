@@ -8,11 +8,14 @@ import { ArrowUpDown, ChevronRight, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
-import { db } from '../db/local-db';
+import { useApp } from '../context/AppContext';
+import { activeChurchScope, db } from '../db/local-db';
 import { formatRelativeTime } from '../utils/format';
 
 export function HistoryPage() {
   const navigate = useNavigate();
+  const { profile } = useApp();
+  const churchScope = activeChurchScope(profile);
   const [search, setSearch] = useState('');
   const [sectorFilter, setSectorFilter] = useState('todos');
   const [statusFilter, setStatusFilter] = useState<'todos' | OccurrenceStatus>('todos');
@@ -20,9 +23,15 @@ export function HistoryPage() {
 
   const sectors = useLiveQuery(() => db.sectors.orderBy('sortOrder').toArray(), [], []);
   const problems = useLiveQuery(() => db.problems.toArray(), [], []);
+  // Somente ocorrências da igreja ativa do usuário; sem igreja aprovada => vazio.
   const occurrences = useLiveQuery(
-    () => db.occurrences.filter((o) => !o.deletedAt).toArray(),
-    [],
+    async () =>
+      churchScope
+        ? (await db.occurrences.where('churchId').equals(churchScope).toArray()).filter(
+            (o) => !o.deletedAt,
+          )
+        : [],
+    [churchScope],
     [],
   );
 

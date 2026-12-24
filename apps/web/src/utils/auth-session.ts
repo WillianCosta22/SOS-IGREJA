@@ -1,5 +1,5 @@
 import { apiRequest } from '../services/api';
-import { db } from '../db/local-db';
+import { clearChurchScopedLocalData, db, type SosIgrejaDatabase } from '../db/local-db';
 import type { AuthChurchSummary, AuthSessionResponse } from '../services/api';
 
 /**
@@ -33,3 +33,21 @@ export async function saveAuthenticatedProfile(
 }
 
 export { apiRequest };
+
+/**
+ * Antes de gravar a sessão de um login/verificação: se a conta que está entrando
+ * é diferente da última conta registrada neste dispositivo (ou não havia conta),
+ * apaga ocorrências, diagnósticos e fila de sincronização locais. Impede que uma
+ * conta nova herde registros de outra conta e que esses registros sejam enviados
+ * ("migrar dados locais") para a igreja da conta nova.
+ */
+export async function resetLocalDataIfDifferentUser(
+  nextUserId: string,
+  database: SosIgrejaDatabase = db,
+): Promise<boolean> {
+  const previous = await database.profile.get('current').catch(() => undefined);
+  const previousUserId = previous?.userId ?? null;
+  if (previousUserId && previousUserId === nextUserId) return false;
+  await clearChurchScopedLocalData(database);
+  return true;
+}

@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   DEFAULT_PROFILE,
+  applyLocalDataScopeTransition,
+  clearChurchScopedLocalData,
   db,
   ensureLocalBootstrap,
   requestPersistentStorage,
@@ -91,6 +93,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       onboardingCompleted: false,
       updatedAt: new Date().toISOString(),
     };
+    // Remove ocorrências, diagnósticos e fila de sincronização da conta que saiu
+    await clearChurchScopedLocalData(db).catch(() => undefined);
     await db.profile.put(cleared).catch(() => undefined);
     setInitialProfile(cleared);
     setAuthRevision((v) => v + 1);
@@ -219,6 +223,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       key: 'current',
       updatedAt: new Date().toISOString(),
     };
+    // Login, verificação de e-mail ou troca de igreja/usuário: garante que nenhum
+    // registro de outra conta ou igreja permaneça visível neste dispositivo.
+    const scopeChanged =
+      (current.userId ?? null) !== (next.userId ?? null) ||
+      (current.activeChurchId ?? null) !== (next.activeChurchId ?? null) ||
+      current.mode !== next.mode;
+    if (scopeChanged) {
+      await applyLocalDataScopeTransition(current, next, db).catch(() => undefined);
+    }
     await db.profile.put(next);
     setInitialProfile(next);
     setAuthRevision((v) => v + 1);

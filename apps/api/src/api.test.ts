@@ -619,6 +619,105 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
     expect(vol2Churches.json().data).toHaveLength(0);
   });
 
+  it('Solicitação de entrada PENDENTE não dá acesso a ocorrências, diagnósticos nem sincronização da igreja', async () => {
+    const ownerOcc = await app.inject({
+      method: 'POST',
+      url: '/occurrences',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: {
+        churchId: churchAId,
+        sectorId: SEED_IDS.sectors.sonorizacao,
+        problemId: SEED_IDS.problems.microfoneSemSom,
+        description: 'Problema interno da Igreja Alfa',
+        status: 'em_andamento',
+      },
+    });
+    expect(ownerOcc.statusCode).toBe(201);
+    const ownerOccId = ownerOcc.json().id;
+
+    const reg = await registerAndVerify({
+      name: 'Pendente Isolamento',
+      email: 'pendente-isolamento@teste.org',
+      password: 'Password123!',
+    });
+    const pendingToken = reg.json().accessToken;
+    expect(reg.json().churches).toHaveLength(0);
+
+    const join = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${pendingToken}` },
+      payload: {},
+    });
+    expect(join.statusCode).toBe(201);
+
+    const auth = { authorization: `Bearer ${pendingToken}` };
+    const list = await app.inject({ method: 'GET', url: `/occurrences?churchId=${churchAId}`, headers: auth });
+    expect(list.statusCode).toBe(403);
+    expect(list.json().data).toBeUndefined();
+
+    const get = await app.inject({ method: 'GET', url: `/occurrences/${ownerOccId}`, headers: auth });
+    expect(get.statusCode).toBe(403);
+
+    const create = await app.inject({
+      method: 'POST',
+      url: '/occurrences',
+      headers: auth,
+      payload: { churchId: churchAId, sectorId: SEED_IDS.sectors.sonorizacao, description: 'x' },
+    });
+    expect(create.statusCode).toBe(403);
+
+    const pull = await app.inject({
+      method: 'GET',
+      url: `/sync/pull?churchId=${churchAId}&cursor=0&limit=100`,
+      headers: auth,
+    });
+    expect(pull.statusCode).toBe(403);
+    expect(pull.json().occurrences).toBeUndefined();
+
+    const push = await app.inject({
+      method: 'POST',
+      url: '/sync/push',
+      headers: auth,
+      payload: {
+        churchId: churchAId,
+        operations: [
+          {
+            id: crypto.randomUUID(),
+            idempotencyKey: `pending-${crypto.randomUUID()}`,
+            entityType: 'occurrence',
+            entityId: ownerOccId,
+            operation: 'update',
+            payload: { status: 'resolvido' },
+            clientUpdatedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    expect(push.statusCode).toBe(403);
+
+    const church = await app.inject({ method: 'GET', url: `/churches/${churchAId}`, headers: auth });
+    expect(church.statusCode).toBe(403);
+
+    const migrate = await app.inject({
+      method: 'POST',
+      url: '/auth/migrate-local',
+      headers: auth,
+      payload: {
+        churchId: churchAId,
+        confirmed: true,
+        occurrences: [],
+        diagnosticSessions: [],
+        diagnosticAnswers: [],
+        occurrenceEvents: [],
+      },
+    });
+    expect(migrate.statusCode).toBe(403);
+
+    const mine = await app.inject({ method: 'GET', url: '/churches', headers: auth });
+    expect(mine.json().data).toHaveLength(0);
+  });
+
   describe('Validação de e-mail e recuperação de senha', () => {
     const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
 

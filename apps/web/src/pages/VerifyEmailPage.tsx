@@ -9,7 +9,11 @@ import {
   setStoredTokens,
   verifyEmail,
 } from '../services/api';
-import { saveAuthenticatedProfile, shouldChooseChurch } from '../utils/auth-session';
+import {
+  resetLocalDataIfDifferentUser,
+  saveAuthenticatedProfile,
+  shouldChooseChurch,
+} from '../utils/auth-session';
 
 const RESEND_SECONDS = 60;
 
@@ -55,6 +59,7 @@ export function VerifyEmailPage() {
       try {
         const auth = await verifyEmail(emailValue.trim().toLowerCase(), codeValue);
         setStoredTokens(auth.accessToken, auth.refreshToken);
+        await resetLocalDataIfDifferentUser(auth.user.id);
 
         if (await shouldChooseChurch(auth)) {
           // Sessão salva; a tela de conta mostra a escolha de igreja.

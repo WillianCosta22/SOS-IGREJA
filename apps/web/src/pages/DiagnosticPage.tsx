@@ -23,7 +23,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { DynamicIcon } from '../components/Icons';
 import { useApp } from '../context/AppContext';
-import { db } from '../db/local-db';
+import { db, isRecordInActiveScope } from '../db/local-db';
 import {
   completeDiagnosticSessionLocal,
   interruptDiagnosticSessionLocal,
@@ -33,7 +33,7 @@ import {
 export function DiagnosticPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
-  const { setActiveDiagnosticInProgress, triggerSync } = useApp();
+  const { setActiveDiagnosticInProgress, triggerSync, profile } = useApp();
 
   const [currentStepKey, setCurrentStepKey] = useState<string>('');
   const [selectedOptionKey, setSelectedOptionKey] = useState<string>('');
@@ -43,10 +43,13 @@ export function DiagnosticPage() {
   const [invalidatedBanner, setInvalidatedBanner] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
 
-  const session = useLiveQuery(
+  const storedSession = useLiveQuery(
     () => (sessionId ? db.diagnosticSessions.get(sessionId) : undefined),
     [sessionId],
   );
+  // Sessão de outra igreja (ou usuário sem igreja ativa) nunca é aberta
+  const session =
+    storedSession && isRecordInActiveScope(storedSession, profile) ? storedSession : undefined;
   const procedure = useLiveQuery(
     () => (session ? db.procedures.get(session.procedureId) : undefined),
     [session?.procedureId],

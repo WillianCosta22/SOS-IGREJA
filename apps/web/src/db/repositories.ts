@@ -8,6 +8,7 @@ import {
   type SyncOperationType,
 } from '@sos-igreja/shared';
 import {
+  activeChurchScope,
   db,
   generateUuid,
   type LocalDiagnosticAnswer,
@@ -17,6 +18,9 @@ import {
   type LocalProfile,
   type SosIgrejaDatabase,
 } from './local-db';
+
+export const NO_ACTIVE_CHURCH_MESSAGE =
+  'Você precisa fazer parte de uma igreja (com participação aprovada) para registrar ocorrências.';
 
 async function enqueueSyncIfAuthenticated(
   database: SosIgrejaDatabase,
@@ -75,6 +79,9 @@ export async function createOccurrenceLocal(
     async () => {
       const profile = await database.profile.get('current');
       const isAuth = profile?.mode === 'authenticated' && Boolean(profile.activeChurchId);
+      if (!activeChurchScope(profile)) {
+        throw new Error(NO_ACTIVE_CHURCH_MESSAGE);
+      }
 
       const occ: LocalOccurrence = {
         id,
@@ -154,9 +161,12 @@ export async function updateOccurrenceLocal(
     [database.profile, database.occurrences, database.occurrenceEvents, database.syncQueue],
     async () => {
       const existing = await database.occurrences.get(id);
-      if (!existing) throw new Error('Ocorrência não encontrada localmente.');
-
       const profile = await database.profile.get('current');
+      const scope = activeChurchScope(profile);
+      if (!existing || !scope || existing.churchId !== scope) {
+        throw new Error('Ocorrência não encontrada localmente.');
+      }
+
       const isAuth = profile?.mode === 'authenticated' && Boolean(profile.activeChurchId);
       const baseVersion = existing.version;
 
@@ -219,10 +229,16 @@ export async function startDiagnosticSessionLocal(
     throw new Error('Este procedimento ainda não possui uma versão publicada.');
   }
 
+  const startProfile = await database.profile.get('current');
+  const startScope = activeChurchScope(startProfile);
+  if (!startScope) {
+    throw new Error(NO_ACTIVE_CHURCH_MESSAGE);
+  }
+
   let occurrence: LocalOccurrence;
   if (params.existingOccurrenceId) {
     const found = await database.occurrences.get(params.existingOccurrenceId);
-    if (!found) throw new Error('Ocorrência não encontrada.');
+    if (!found || found.churchId !== startScope) throw new Error('Ocorrência não encontrada.');
     occurrence = found;
   } else {
     occurrence = await createOccurrenceLocal(

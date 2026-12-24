@@ -29,6 +29,7 @@ import {
   setStoredTokens,
 } from '../services/api';
 import { Link } from 'react-router-dom';
+import { resetLocalDataIfDifferentUser } from '../utils/auth-session';
 
 interface AuthChurch {
   id: string;
@@ -286,6 +287,7 @@ export function AccountPage() {
       if (auth.accessToken && auth.refreshToken) {
         setStoredTokens(auth.accessToken, auth.refreshToken);
       }
+      await resetLocalDataIfDifferentUser(auth.user.id);
 
       if (localOnlyOccurrences.length > 0 || auth.churches.length !== 1) {
         setPendingAuth(auth);

@@ -10,13 +10,13 @@ import {
   UserCheck,
   WifiOff,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { DynamicIcon } from '../components/Icons';
 import { ConnectivityBadge, OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
-import { db } from '../db/local-db';
+import { db, filterRecordsForActiveScope } from '../db/local-db';
 import { formatRelativeTime } from '../utils/format';
 
 const LEADER_ROLES = new Set(['owner', 'admin', 'leader']);
@@ -52,12 +52,17 @@ export function HomePage() {
   const sectors = useLiveQuery(() => db.sectors.orderBy('sortOrder').toArray(), [], []);
   const problems = useLiveQuery(() => db.problems.toArray(), [], []);
   const procedures = useLiveQuery(() => db.procedures.toArray(), [], []);
-  const occurrences = useLiveQuery(
+  // Somente registros da igreja ativa do usuário autenticado (sem igreja aprovada => vazio)
+  const allOccurrences = useLiveQuery(
     () => db.occurrences.filter((o) => !o.deletedAt).reverse().sortBy('occurredAt'),
     [],
     [],
   );
-  const interruptedSessions = useLiveQuery(
+  const occurrences = useMemo(
+    () => filterRecordsForActiveScope(allOccurrences, profile),
+    [allOccurrences, profile],
+  );
+  const allInterruptedSessions = useLiveQuery(
     () =>
       db.diagnosticSessions
         .where('status')
@@ -65,6 +70,10 @@ export function HomePage() {
         .toArray(),
     [],
     [],
+  );
+  const interruptedSessions = useMemo(
+    () => filterRecordsForActiveScope(allInterruptedSessions, profile),
+    [allInterruptedSessions, profile],
   );
   const allAnswers = useLiveQuery(() => db.diagnosticAnswers.toArray(), [], []);
 

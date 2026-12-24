@@ -16,14 +16,14 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
-import { db } from '../db/local-db';
+import { db, isRecordInActiveScope } from '../db/local-db';
 import { startDiagnosticSessionLocal, updateOccurrenceLocal } from '../db/repositories';
 import { formatDateTimeBr, formatRelativeTime } from '../utils/format';
 
 export function OccurrenceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { triggerSync } = useApp();
+  const { triggerSync, profile } = useApp();
 
   const [editing, setEditing] = useState(false);
   const [editStatus, setEditStatus] = useState<OccurrenceStatus>('em_andamento');
@@ -32,7 +32,9 @@ export function OccurrenceDetailPage() {
   const [editSummary, setEditSummary] = useState('');
   const [showInvalidated, setShowInvalidated] = useState(false);
 
-  const occ = useLiveQuery(() => (id ? db.occurrences.get(id) : undefined), [id]);
+  const storedOcc = useLiveQuery(() => (id ? db.occurrences.get(id) : undefined), [id]);
+  // Nunca exibe ocorrência de outra igreja ou sem igreja ativa (ex.: link direto por URL)
+  const occ = storedOcc && isRecordInActiveScope(storedOcc, profile) ? storedOcc : undefined;
   const sector = useLiveQuery(
     () => (occ ? db.sectors.get(occ.sectorId) : undefined),
     [occ?.sectorId],

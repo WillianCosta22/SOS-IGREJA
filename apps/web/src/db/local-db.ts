@@ -245,6 +245,14 @@ export async function ensureLocalBootstrap(
     },
   );
 
+  // Dispositivos já em uso: remove ocorrências/diagnósticos que não pertencem à igreja
+  // ativa atual (ex.: sobras de outra conta ou de sessão sem igreja aprovada).
+  try {
+    await enforceLocalDataScope(resolvedProfile, database);
+  } catch {
+    // Falha de limpeza não deve impedir a abertura do app; as leituras continuam filtradas.
+  }
+
   return resolvedProfile;
 }
 
@@ -289,4 +297,186 @@ export function generateUuid(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Isolamento de dados por usuário/igreja no dispositivo
+// ---------------------------------------------------------------------------
+
+/** Igreja ativa do perfil, ou null quando não há sessão com igreja aprovada. */
+export function activeChurchScope(
+  profile: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+): string | null {
+  if (!profile || profile.mode !== 'authenticated' || !profile.userId) return null;
+  return profile.activeChurchId || null;
+}
+
+/**
+ * Um registro local só pode ser exibido se pertencer à igreja ativa do usuário autenticado.
+ * Sem igreja ativa (aguardando aprovação, sem grupo, deslogado) nada é exibido.
+ */
+export function isRecordInActiveScope(
+  record: { churchId: string | null } | null | undefined,
+  profile: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+): boolean {
+  const scope = activeChurchScope(profile);
+  return Boolean(scope && record && record.churchId === scope);
+}
+
+export function filterRecordsForActiveScope<T extends { churchId: string | null }>(
+  records: T[],
+  profile: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+): T[] {
+  const scope = activeChurchScope(profile);
+  if (!scope) return [];
+  return records.filter((r) => r.churchId === scope);
+}
+
+const SCOPED_TABLES = (database: SosIgrejaDatabase) => [
+  database.occurrences,
+  database.diagnosticSessions,
+  database.diagnosticAnswers,
+  database.occurrenceEvents,
+  database.syncQueue,
+  database.syncConflicts,
+  database.meta,
+];
+
+async function clearSyncMeta(database: SosIgrejaDatabase, keepChurchId: string | null) {
+  const keys = (await database.meta.toArray())
+    .map((m) => m.key)
+    .filter(
+      (k) =>
+        k === 'lastSyncAt' ||
+        (k.startsWith('syncCursor:') && k !== `syncCursor:${keepChurchId ?? ''}`),
+    );
+  if (keys.length) await database.meta.bulkDelete(keys);
+}
+
+/** Apaga TODOS os dados de ocorrências/diagnósticos/sincronização do dispositivo (mantém catálogo). */
+export async function clearChurchScopedLocalData(database: SosIgrejaDatabase = db): Promise<void> {
+  await database.transaction('rw', SCOPED_TABLES(database), async () => {
+    await database.occurrences.clear();
+    await database.diagnosticSessions.clear();
+    await database.diagnosticAnswers.clear();
+    await database.occurrenceEvents.clear();
+    await database.syncQueue.clear();
+    await database.syncConflicts.clear();
+    await clearSyncMeta(database, null);
+  });
+}
+
+function payloadChurchId(payload: Record<string, unknown> | undefined): string | null | undefined {
+  if (!payload) return undefined;
+  const direct = payload.churchId;
+  return typeof direct === 'string' || direct === null ? (direct as string | null) : undefined;
+}
+
+/**
+ * Mantém no dispositivo apenas registros da igreja informada (ou apaga tudo se null).
+ * Usado para limpar sobras de outra conta/igreja ou de sessões antigas sem igreja.
+ */
+export async function pruneLocalDataOutsideChurch(
+  churchId: string | null,
+  database: SosIgrejaDatabase = db,
+): Promise<void> {
+  if (!churchId) {
+    await clearChurchScopedLocalData(database);
+    return;
+  }
+  await database.transaction('rw', SCOPED_TABLES(database), async () => {
+    const removedOccIds = new Set(
+      (await database.occurrences.toArray()).filter((o) => o.churchId !== churchId).map((o) => o.id),
+    );
+    const removedSessionIds = new Set(
+      (await database.diagnosticSessions.toArray())
+        .filter((s) => s.churchId !== churchId || removedOccIds.has(s.occurrenceId))
+        .map((s) => s.id),
+    );
+    await database.occurrences.bulkDelete([...removedOccIds]);
+    await database.diagnosticSessions.bulkDelete([...removedSessionIds]);
+    const removedAnswerIds = (await database.diagnosticAnswers.toArray())
+      .filter((a) => a.churchId !== churchId || removedSessionIds.has(a.sessionId))
+      .map((a) => a.id);
+    await database.diagnosticAnswers.bulkDelete(removedAnswerIds);
+    const removedEventIds = (await database.occurrenceEvents.toArray())
+      .filter((e) => e.churchId !== churchId || removedOccIds.has(e.occurrenceId))
+      .map((e) => e.id);
+    await database.occurrenceEvents.bulkDelete(removedEventIds);
+
+    const keptOccIds = new Set((await database.occurrences.toArray()).map((o) => o.id));
+    const keptSessionIds = new Set((await database.diagnosticSessions.toArray()).map((s) => s.id));
+    const keptAnswerIds = new Set((await database.diagnosticAnswers.toArray()).map((a) => a.id));
+    const keptEventIds = new Set((await database.occurrenceEvents.toArray()).map((e) => e.id));
+    const keptByType: Record<string, Set<string>> = {
+      occurrence: keptOccIds,
+      diagnostic_session: keptSessionIds,
+      diagnostic_answer: keptAnswerIds,
+      occurrence_event: keptEventIds,
+    };
+    const removedQueueIds = (await database.syncQueue.toArray())
+      .filter((q) => {
+        const pc = payloadChurchId(q.payload);
+        if (pc !== undefined && pc !== churchId) return true;
+        const kept = keptByType[q.entityType];
+        return kept ? !kept.has(q.entityId) && pc !== churchId : false;
+      })
+      .map((q) => q.id);
+    await database.syncQueue.bulkDelete(removedQueueIds);
+
+    const removedConflictIds = (await database.syncConflicts.toArray())
+      .filter((c) => {
+        const pc = payloadChurchId(c.localSnapshot) ?? payloadChurchId(c.serverSnapshot);
+        if (pc !== undefined) return pc !== churchId;
+        const kept = keptByType[c.entityType];
+        return kept ? !kept.has(c.entityId) : false;
+      })
+      .map((c) => c.id);
+    await database.syncConflicts.bulkDelete(removedConflictIds);
+
+    await clearSyncMeta(database, churchId);
+  });
+}
+
+/** Ajusta os dados locais ao escopo (usuário + igreja ativa) atual do perfil. */
+export async function enforceLocalDataScope(
+  profile: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+  database: SosIgrejaDatabase = db,
+): Promise<void> {
+  await pruneLocalDataOutsideChurch(activeChurchScope(profile), database);
+}
+
+/**
+ * Decide se a troca de perfil exige limpar os dados locais de ocorrências.
+ * - logout / sem igreja ativa: sempre limpa;
+ * - troca de usuário: limpa;
+ * - troca de uma igreja para outra: limpa;
+ * - mesmo usuário entrando em uma igreja (null -> igreja): apenas remove sobras de outras igrejas.
+ */
+export function scopeChangeRequiresFullClear(
+  previous: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+  next: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'>,
+): boolean {
+  const nextScope = activeChurchScope(next);
+  if (!nextScope) return true;
+  const prevUser = previous?.userId ?? null;
+  if (prevUser && prevUser !== next.userId) return true;
+  const prevScope = previous?.activeChurchId ?? null;
+  if (prevScope && prevScope !== nextScope) return true;
+  return false;
+}
+
+/**
+ * Aplica o isolamento ao mudar o perfil (login, verificação de e-mail, troca de igreja, logout).
+ */
+export async function applyLocalDataScopeTransition(
+  previous: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'> | null | undefined,
+  next: Pick<LocalProfile, 'mode' | 'userId' | 'activeChurchId'>,
+  database: SosIgrejaDatabase = db,
+): Promise<void> {
+  if (scopeChangeRequiresFullClear(previous, next)) {
+    await clearChurchScopedLocalData(database);
+    return;
+  }
+  await pruneLocalDataOutsideChurch(activeChurchScope(next), database);
 }

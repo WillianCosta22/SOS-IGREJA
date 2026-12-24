@@ -13,13 +13,15 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { DynamicIcon } from '../components/Icons';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
-import { db } from '../db/local-db';
+import { useApp } from '../context/AppContext';
+import { db, filterRecordsForActiveScope } from '../db/local-db';
 import { computeSectorInsights, startDiagnosticSessionLocal } from '../db/repositories';
 import { formatRelativeTime } from '../utils/format';
 
 export function SectorDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { profile } = useApp();
   const [problemSearch, setProblemSearch] = useState('');
   const [showPicker, setShowPicker] = useState(false);
 
@@ -39,12 +41,20 @@ export function SectorDetailPage() {
     [id],
     [],
   );
-  const occurrences = useLiveQuery(
+  const sectorOccurrences = useLiveQuery(
     () => (id ? db.occurrences.where('sectorId').equals(id).toArray() : []),
     [id],
     [],
   );
-  const sessions = useLiveQuery(() => db.diagnosticSessions.toArray(), [], []);
+  const occurrences = useMemo(
+    () => filterRecordsForActiveScope(sectorOccurrences, profile),
+    [sectorOccurrences, profile],
+  );
+  const allSessions = useLiveQuery(() => db.diagnosticSessions.toArray(), [], []);
+  const sessions = useMemo(
+    () => filterRecordsForActiveScope(allSessions, profile),
+    [allSessions, profile],
+  );
 
   const insights = useMemo(
     () => (id ? computeSectorInsights(occurrences, id) : null),
