@@ -16,6 +16,25 @@ const API_BASE = resolveApiBase();
 const ACCESS_TOKEN_KEY = 'sos_igreja_access_token';
 const REFRESH_TOKEN_KEY = 'sos_igreja_refresh_token';
 
+const authExpiredListeners = new Set<() => void>();
+
+export function onAuthExpired(listener: () => void): () => void {
+  authExpiredListeners.add(listener);
+  return () => {
+    authExpiredListeners.delete(listener);
+  };
+}
+
+function notifyAuthExpired() {
+  for (const listener of authExpiredListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
 export function getStoredTokens() {
   try {
     return {
@@ -38,6 +57,22 @@ export function setStoredTokens(accessToken: string | null, refreshToken: string
   }
 }
 
+export function isAccessTokenExpiringSoon(token: string | null, bufferSeconds = 300): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split('.');
+    const payloadPart = parts[1];
+    if (!payloadPart) return true;
+    const base64 = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    if (typeof payload.exp !== 'number') return true;
+    return payload.exp * 1000 <= Date.now() + bufferSeconds * 1000;
+  } catch {
+    return true;
+  }
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -52,28 +87,39 @@ export class ApiError extends Error {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function tryRefreshAccessToken(): Promise<string | null> {
+export async function tryRefreshAccessToken(timeoutMs = 25000): Promise<string | null> {
   const { refreshToken } = getStoredTokens();
   if (!refreshToken) return null;
 
   if (!refreshPromise) {
     refreshPromise = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetch(`${API_BASE}/auth/refresh`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken }),
+          signal: controller.signal,
         });
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          // Somente desloga quando o servidor rejeita explicitamente o refresh token!
+          // Nunca apaga a sessão em 502/503/504 (Render acordando) ou queda de rede.
           setStoredTokens(null, null);
+          notifyAuthExpired();
+          return null;
+        }
+        if (!res.ok) {
           return null;
         }
         const data = (await res.json()) as { accessToken: string; refreshToken: string };
         setStoredTokens(data.accessToken, data.refreshToken);
         return data.accessToken;
       } catch {
+        // Offline ou timeout: preserva os tokens salvos no dispositivo
         return null;
       } finally {
+        clearTimeout(timer);
         refreshPromise = null;
       }
     })();
@@ -81,11 +127,19 @@ async function tryRefreshAccessToken(): Promise<string | null> {
   return refreshPromise;
 }
 
+export async function refreshSessionInBackground(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const { accessToken, refreshToken } = getStoredTokens();
+  if (!refreshToken) return;
+  if (!isAccessTokenExpiringSoon(accessToken)) return;
+  await tryRefreshAccessToken().catch(() => null);
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { timeoutMs?: number; skipAuth?: boolean } = {},
 ): Promise<T> {
-  const { timeoutMs = 15000, skipAuth = false, ...fetchOpts } = options;
+  const { timeoutMs = 25000, skipAuth = false, ...fetchOpts } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 

@@ -68,7 +68,7 @@ export function HomePage() {
   );
   const allAnswers = useLiveQuery(() => db.diagnosticAnswers.toArray(), [], []);
 
-  const greetingName = profile.displayName.trim() || 'visitante';
+  const greetingName = profile.displayName.trim() || profile.userEmail?.split('@')[0] || 'voluntário';
   const latestInterrupted = [...interruptedSessions].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   )[0];

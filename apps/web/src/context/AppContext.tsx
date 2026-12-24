@@ -8,11 +8,30 @@ import {
   requestPersistentStorage,
   type LocalProfile,
 } from '../db/local-db';
+import {
+  apiRequest,
+  getStoredTokens,
+  onAuthExpired,
+  refreshSessionInBackground,
+  setStoredTokens,
+} from '../services/api';
 import { runSmartSync, type SyncRunResult } from '../services/sync';
+
+export function isSessionAuthenticated(
+  profile: LocalProfile,
+  tokens: { accessToken: string | null; refreshToken: string | null } = getStoredTokens(),
+): boolean {
+  return (
+    profile.mode === 'authenticated' &&
+    Boolean(profile.userId) &&
+    Boolean(tokens.refreshToken || tokens.accessToken)
+  );
+}
 
 interface AppContextValue {
   ready: boolean;
   profile: LocalProfile;
+  isAuthenticated: boolean;
   isOnline: boolean;
   isSyncing: boolean;
   lastSyncError: string | null;
@@ -23,14 +42,19 @@ interface AppContextValue {
   activeDiagnosticInProgress: boolean;
   setActiveDiagnosticInProgress: (value: boolean) => void;
   updateProfile: (patch: Partial<LocalProfile>) => Promise<void>;
+  logout: () => Promise<void>;
   triggerSync: (force?: boolean) => Promise<SyncRunResult>;
   storageStatus: { supported: boolean; persisted: boolean; usageBytes?: number; quotaBytes?: number } | null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const BOOTSTRAP_TIMEOUT_MS = 4000;
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [initialProfile, setInitialProfile] = useState<LocalProfile | null>(null);
+  const [authRevision, setAuthRevision] = useState(0);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -52,7 +76,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
   const lastSyncMeta = useLiveQuery(() => db.meta.get('lastSyncAt'), []);
 
-  const profile = profileRow ?? DEFAULT_PROFILE;
+  const profile = profileRow ?? initialProfile ?? DEFAULT_PROFILE;
+  // authRevision força reavaliação quando tokens do localStorage mudam (login/logout/401)
+  const isAuthenticated = authRevision >= 0 && isSessionAuthenticated(profile);
+
+  const clearLocalSession = useCallback(async () => {
+    setStoredTokens(null, null);
+    const current = (await db.profile.get('current').catch(() => null)) ?? DEFAULT_PROFILE;
+    const cleared: LocalProfile = {
+      ...DEFAULT_PROFILE,
+      serviceAlertsEnabled: current.serviceAlertsEnabled,
+      reducedMotion: current.reducedMotion,
+      mode: 'none',
+      onboardingCompleted: false,
+      updatedAt: new Date().toISOString(),
+    };
+    await db.profile.put(cleared).catch(() => undefined);
+    setInitialProfile(cleared);
+    setAuthRevision((v) => v + 1);
+  }, []);
+
+  const logout = useCallback(async () => {
+    const { refreshToken } = getStoredTokens();
+    // Limpa localmente primeiro para resposta imediata mesmo offline
+    await clearLocalSession();
+    if (refreshToken && (typeof navigator === 'undefined' || navigator.onLine)) {
+      void apiRequest('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+        skipAuth: true,
+        timeoutMs: 8000,
+      }).catch(() => undefined);
+    }
+  }, [clearLocalSession]);
 
   const triggerSync = useCallback(
     async (force = false): Promise<SyncRunResult> => {
@@ -71,26 +127,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activeDiagnosticInProgress],
   );
 
-  // Bootstrap local IndexedDB catalog & persistent storage once on app start
+  // Escuta expiração explícita (401/403 no /auth/refresh) para encerrar sessão inválida
+  useEffect(() => {
+    return onAuthExpired(() => {
+      void clearLocalSession();
+    });
+  }, [clearLocalSession]);
+
+  // Bootstrap local IndexedDB catalog once on app start — NUNCA bloqueia em rede ou navigator.storage.persist()!
   useEffect(() => {
     let mounted = true;
+
+    const bootstrapWithTimeout = Promise.race<LocalProfile | null>([
+      ensureLocalBootstrap(db),
+      new Promise<null>((resolve) => {
+        setTimeout(() => {
+          console.warn('Bootstrap local excedeu o tempo limite; liberando interface.');
+          resolve(null);
+        }, BOOTSTRAP_TIMEOUT_MS);
+      }),
+    ]);
+
     (async () => {
+      let loadedProfile: LocalProfile | null = null;
       try {
-        await ensureLocalBootstrap(db);
-        const persist = await requestPersistentStorage();
-        if (mounted) {
-          setStorageStatus(persist);
-          setReady(true);
-        }
-        // Single sync attempt on app open when online (NO continuous polling!)
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          void runSmartSync(db, { activeDiagnosticInProgress: false });
+        loadedProfile = await bootstrapWithTimeout;
+        if (mounted && loadedProfile) {
+          setInitialProfile(loadedProfile);
         }
       } catch (err) {
         console.error('Erro ao inicializar banco local:', err);
-        if (mounted) setReady(true);
+      } finally {
+        if (mounted) {
+          setReady(true);
+        }
+      }
+
+      // Storage persistence e sync rodam SEMPRE em segundo plano após liberar a UI
+      void requestPersistentStorage()
+        .then((persist) => {
+          if (mounted) setStorageStatus(persist);
+        })
+        .catch(() => undefined);
+
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        void (async () => {
+          if (loadedProfile && isSessionAuthenticated(loadedProfile)) {
+            await refreshSessionInBackground();
+          }
+          await runSmartSync(db, { activeDiagnosticInProgress: false });
+        })().catch(() => undefined);
       }
     })();
+
     return () => {
       mounted = false;
     };
@@ -100,7 +189,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      void triggerSync(false);
+      void refreshSessionInBackground().then(() => triggerSync(false));
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -124,12 +213,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile = useCallback(async (patch: Partial<LocalProfile>) => {
     const current = (await db.profile.get('current')) ?? DEFAULT_PROFILE;
-    await db.profile.put({
+    const next: LocalProfile = {
       ...current,
       ...patch,
       key: 'current',
       updatedAt: new Date().toISOString(),
-    });
+    };
+    await db.profile.put(next);
+    setInitialProfile(next);
+    setAuthRevision((v) => v + 1);
   }, []);
 
   const indicator: NetworkSyncIndicator = (() => {
@@ -137,7 +229,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (isSyncing) return 'sincronizando';
     if (lastSyncError || unresolvedConflictsCount > 0) return 'falha';
     if (pendingSyncCount > 0) return 'pendente';
-    if (profile.mode === 'authenticated' && lastSyncMeta?.value) return 'sincronizado';
+    if (isAuthenticated && lastSyncMeta?.value) return 'sincronizado';
     return 'conectado';
   })();
 
@@ -146,6 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         ready,
         profile,
+        isAuthenticated,
         isOnline,
         isSyncing,
         lastSyncError,
@@ -156,6 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         activeDiagnosticInProgress,
         setActiveDiagnosticInProgress,
         updateProfile,
+        logout,
         triggerSync,
         storageStatus,
       }}

@@ -18,7 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ImageUploadField } from '../components/ImageUploadField';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
@@ -88,9 +88,13 @@ function ChurchLogoThumb({ logoUrl, name }: { logoUrl?: string | null; name: str
 
 export function AccountPage() {
   const navigate = useNavigate();
-  const { profile, updateProfile, triggerSync } = useApp();
+  const [searchParams] = useSearchParams();
+  const { profile, isAuthenticated, isOnline, updateProfile, triggerSync } = useApp();
 
-  const [tab, setTab] = useState<'login' | 'register' | 'forgot'>('login');
+  const initialTabParam = searchParams.get('tab');
+  const [tab, setTab] = useState<'login' | 'register' | 'forgot'>(
+    initialTabParam === 'register' || initialTabParam === 'forgot' ? initialTabParam : 'login',
+  );
   const [name, setName] = useState(profile.displayName);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -101,6 +105,7 @@ export function AccountPage() {
 
   // Authenticated church hub state
   const [pendingAuth, setPendingAuth] = useState<AuthResponse | null>(null);
+  const [offlineHubFallback, setOfflineHubFallback] = useState(false);
   const [hubTab, setHubTab] = useState<'mine' | 'search' | 'create'>('mine');
   const [selectedChurchId, setSelectedChurchId] = useState('');
   const [migrateConfirmed, setMigrateConfirmed] = useState(false);
@@ -148,11 +153,16 @@ export function AccountPage() {
 
   // If user is already authenticated when opening /conta, load church hub directly
   useEffect(() => {
-    const { accessToken } = getStoredTokens();
-    if (profile.mode !== 'authenticated' || !accessToken || pendingAuth) return;
+    const { accessToken, refreshToken } = getStoredTokens();
+    if (!isAuthenticated || (!accessToken && !refreshToken) || pendingAuth) return;
+    if (!isOnline) {
+      setOfflineHubFallback(true);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setLoading(true);
+      setOfflineHubFallback(false);
       try {
         const me = await apiRequest<{ user: AuthUser; churches: AuthChurch[] }>('/users/me');
         if (cancelled) return;
@@ -162,7 +172,7 @@ export function AccountPage() {
         void loadMyRequests();
         void loadSearchChurches('');
       } catch {
-        // Fallback to login form if session expired
+        if (!cancelled) setOfflineHubFallback(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -170,7 +180,7 @@ export function AccountPage() {
     return () => {
       cancelled = true;
     };
-  }, [profile.mode, profile.activeChurchId, pendingAuth, loadMyRequests, loadSearchChurches]);
+  }, [isAuthenticated, isOnline, profile.activeChurchId, pendingAuth, loadMyRequests, loadSearchChurches]);
 
   async function finalizeAuth(
     auth: AuthResponse,
@@ -388,14 +398,16 @@ export function AccountPage() {
   return (
     <div className="min-h-dvh bg-[#F7F9FC]">
       <header className="flex items-center gap-3 px-4 py-4 bg-white border-b border-slate-200 sticky top-0 z-10">
-        <button
-          type="button"
-          aria-label="Voltar"
-          onClick={() => navigate(-1)}
-          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#102A4C] hover:bg-slate-100 cursor-pointer"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
+        {isAuthenticated && (
+          <button
+            type="button"
+            aria-label="Voltar"
+            onClick={() => navigate('/')}
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-[#102A4C] hover:bg-slate-100 cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+        )}
         <div>
           <h1 className="text-lg font-bold text-[#0F172A] leading-tight">
             {pendingAuth ? 'Grupos / Igrejas' : 'Conta da igreja'}
@@ -409,7 +421,26 @@ export function AccountPage() {
       </header>
 
       <div className="w-full max-w-md mx-auto px-4 py-6 space-y-5">
-        {!pendingAuth ? (
+        {!pendingAuth && offlineHubFallback && isAuthenticated ? (
+          <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-xs">
+            <div className="space-y-1">
+              <div className="text-base font-bold text-[#0F172A]">
+                Conectado como {profile.displayName || profile.userEmail}
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Seu login continua salvo neste dispositivo. Para trocar, buscar ou criar igrejas,
+                conecte-se à internet e tente novamente.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/', { replace: true })}
+              className="w-full h-11 rounded-xl bg-[#102A4C] text-white font-semibold text-sm cursor-pointer"
+            >
+              Voltar ao início
+            </button>
+          </div>
+        ) : !pendingAuth ? (
           <>
             <div className="grid grid-cols-3 p-1 bg-slate-200/70 rounded-2xl text-xs font-bold">
               {(['login', 'register', 'forgot'] as const).map((t) => (
@@ -545,7 +576,7 @@ export function AccountPage() {
             <div className="rounded-2xl bg-white border border-slate-200 p-4 flex items-start gap-3 text-xs text-slate-600">
               <ShieldCheck className="w-5 h-5 text-[#0A58CA] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Cada igreja possui dados isolados. Você só sincroniza com igrejas das quais faz
+                Seu login fica salvo neste dispositivo (inclusive offline) até você clicar em Sair. Cada igreja possui dados isolados e você só sincroniza com igrejas das quais faz
                 parte e após aprovação do responsável.
               </p>
             </div>

@@ -1,8 +1,14 @@
 import { LifeBuoy, ShieldCheck, WifiOff, Wrench } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { useApp } from '../context/AppContext';
 
 export function WelcomePage() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useApp();
+
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <div className="min-h-dvh hero-gradient flex items-center justify-center p-4 sm:p-8">
@@ -55,20 +61,20 @@ export function WelcomePage() {
         <div className="space-y-3 pb-2">
           <button
             type="button"
-            onClick={() => navigate('/acesso-simplificado')}
+            onClick={() => navigate('/conta?tab=login')}
             className="w-full h-[54px] rounded-2xl bg-[#EEF3F9] hover:bg-white text-[#102A4C] font-bold text-base transition cursor-pointer shadow-sm active:scale-[0.99]"
-          >
-            Começar agora
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/conta')}
-            className="w-full h-[54px] rounded-2xl border border-white/40 hover:bg-white/10 text-white font-semibold text-base transition cursor-pointer active:scale-[0.99]"
           >
             Entrar na minha conta
           </button>
+          <button
+            type="button"
+            onClick={() => navigate('/conta?tab=register')}
+            className="w-full h-[54px] rounded-2xl border border-white/40 hover:bg-white/10 text-white font-semibold text-base transition cursor-pointer active:scale-[0.99]"
+          >
+            Criar conta gratuita
+          </button>
           <p className="text-center text-xs text-blue-100/80 pt-2 leading-relaxed">
-            O acesso simplificado não exige cadastro e pode ser completado depois.
+            Seu login fica salvo neste dispositivo (inclusive offline) até você sair da conta.
           </p>
         </div>
       </div>

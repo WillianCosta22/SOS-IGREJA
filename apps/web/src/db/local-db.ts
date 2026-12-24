@@ -18,7 +18,7 @@ export interface LocalProfile {
   key: 'current';
   displayName: string;
   churchName: string;
-  mode: 'none' | 'simplified' | 'authenticated';
+  mode: 'none' | 'authenticated';
   serviceAlertsEnabled: boolean;
   reducedMotion: boolean;
   activeChurchId: string | null;
@@ -190,14 +190,46 @@ export const DEFAULT_PROFILE: LocalProfile = {
   updatedAt: new Date().toISOString(),
 };
 
-export async function ensureLocalBootstrap(database: SosIgrejaDatabase = db): Promise<void> {
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
+export async function ensureLocalBootstrap(
+  database: SosIgrejaDatabase = db,
+): Promise<LocalProfile> {
+  let resolvedProfile: LocalProfile = { ...DEFAULT_PROFILE, updatedAt: new Date().toISOString() };
+
   await database.transaction(
     'rw',
     [database.profile, database.sectors, database.equipment, database.problems, database.procedures, database.meta],
     async () => {
       const existingProfile = await database.profile.get('current');
       if (!existingProfile) {
-        await database.profile.put({ ...DEFAULT_PROFILE, updatedAt: new Date().toISOString() });
+        await database.profile.put(resolvedProfile);
+      } else if ((existingProfile.mode as string) !== 'authenticated' || !existingProfile.userId) {
+        // Migra qualquer perfil legado de acesso simplificado/visitante para exigir login
+        resolvedProfile = {
+          ...DEFAULT_PROFILE,
+          serviceAlertsEnabled: existingProfile.serviceAlertsEnabled ?? true,
+          reducedMotion: existingProfile.reducedMotion ?? false,
+          mode: 'none',
+          onboardingCompleted: false,
+          updatedAt: new Date().toISOString(),
+        };
+        await database.profile.put(resolvedProfile);
+      } else {
+        resolvedProfile = existingProfile;
       }
 
       const sectorCount = await database.sectors.count();
@@ -212,6 +244,8 @@ export async function ensureLocalBootstrap(database: SosIgrejaDatabase = db): Pr
       }
     },
   );
+
+  return resolvedProfile;
 }
 
 export async function requestPersistentStorage(): Promise<{
@@ -226,17 +260,19 @@ export async function requestPersistentStorage(): Promise<{
   try {
     let persisted = false;
     if (navigator.storage.persisted) {
-      persisted = await navigator.storage.persisted();
+      persisted = await withTimeout(navigator.storage.persisted(), 2000, false);
     }
     if (!persisted && navigator.storage.persist) {
-      persisted = await navigator.storage.persist();
+      persisted = await withTimeout(navigator.storage.persist(), 2000, false);
     }
     let usageBytes: number | undefined;
     let quotaBytes: number | undefined;
     if (navigator.storage.estimate) {
-      const est = await navigator.storage.estimate();
-      usageBytes = est.usage;
-      quotaBytes = est.quota;
+      const est = await withTimeout(navigator.storage.estimate(), 2000, null);
+      if (est) {
+        usageBytes = est.usage;
+        quotaBytes = est.quota;
+      }
     }
     return { supported: true, persisted, usageBytes, quotaBytes };
   } catch {

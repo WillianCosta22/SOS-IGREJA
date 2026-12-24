@@ -7,7 +7,6 @@ import {
   Check,
   CloudUpload,
   HardDrive,
-  LogIn,
   LogOut,
   RefreshCw,
   Save,
@@ -23,7 +22,7 @@ import { ImageUploadField } from '../components/ImageUploadField';
 import { ConnectivityBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
-import { apiRequest, getStoredTokens, setStoredTokens } from '../services/api';
+import { apiRequest } from '../services/api';
 import { resolveConflictLocal } from '../services/sync';
 import { formatDateTimeBr } from '../utils/format';
 
@@ -66,6 +65,7 @@ export function ProfilePage() {
   const {
     profile,
     updateProfile,
+    logout,
     indicator,
     isOnline,
     pendingSyncCount,
@@ -79,7 +79,6 @@ export function ProfilePage() {
   const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
-  const [churchName, setChurchName] = useState(profile.churchName);
   const [savedFeedback, setSavedFeedback] = useState('');
   const [logoFeedback, setLogoFeedback] = useState('');
   const [syncMessage, setSyncMessage] = useState('');
@@ -96,7 +95,6 @@ export function ProfilePage() {
 
   useEffect(() => {
     setDisplayName(profile.displayName);
-    setChurchName(profile.churchName);
   }, [profile.displayName, profile.churchName]);
 
   const canManageChurch =
@@ -212,7 +210,7 @@ export function ProfilePage() {
     e.preventDefault();
     await updateProfile({
       displayName: displayName.trim(),
-      churchName: profile.mode === 'authenticated' ? profile.churchName : churchName.trim(),
+      churchName: profile.churchName,
     });
     if (profile.mode === 'authenticated' && displayName.trim().length >= 2) {
       try {
@@ -251,25 +249,8 @@ export function ProfilePage() {
   }
 
   async function handleLogout() {
-    const { refreshToken } = getStoredTokens();
-    if (refreshToken) {
-      await apiRequest('/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-        skipAuth: true,
-      }).catch(() => undefined);
-    }
-    setStoredTokens(null, null);
-    await updateProfile({
-      mode: 'simplified',
-      activeChurchId: null,
-      activeChurchRole: null,
-      activeChurchLogoUrl: null,
-      avatarUrl: null,
-      userId: null,
-      userEmail: null,
-      isPlatformAdmin: false,
-    });
+    await logout();
+    navigate('/conta', { replace: true });
   }
 
   const roleLabel =
@@ -334,21 +315,6 @@ export function ProfilePage() {
               />
             </div>
 
-            {profile.mode !== 'authenticated' && (
-              <div className="space-y-1.5">
-                <label htmlFor="profileChurch" className="block text-sm font-semibold text-[#0F172A]">
-                  Igreja associada
-                </label>
-                <input
-                  id="profileChurch"
-                  type="text"
-                  value={churchName}
-                  onChange={(e) => setChurchName(e.target.value)}
-                  className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
-                />
-              </div>
-            )}
-
             {savedFeedback && (
               <p className="text-xs font-semibold text-[#137333]">{savedFeedback}</p>
             )}
@@ -361,34 +327,23 @@ export function ProfilePage() {
               Salvar alterações
             </button>
 
-            {profile.mode !== 'authenticated' ? (
+            <div className="flex flex-col sm:flex-row gap-2">
               <button
                 type="button"
                 onClick={() => navigate('/conta')}
-                className="w-full h-12 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+                className="flex-1 h-11 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm cursor-pointer"
               >
-                <LogIn className="w-4 h-4" />
-                Entrar ou criar conta
+                {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
               </button>
-            ) : (
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  onClick={() => navigate('/conta')}
-                  className="flex-1 h-11 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm cursor-pointer"
-                >
-                  {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  className="px-4 h-11 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sair
-                </button>
-              </div>
-            )}
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="px-4 h-11 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                Sair
+              </button>
+            </div>
           </form>
         </section>
 

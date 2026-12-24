@@ -1,3 +1,4 @@
+import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { AppProvider, useApp } from './context/AppContext';
@@ -11,8 +12,15 @@ import { OccurrenceDetailPage } from './pages/OccurrenceDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SectorDetailPage } from './pages/SectorDetailPage';
 import { SectorsPage } from './pages/SectorsPage';
-import { SimplifiedAccessPage } from './pages/SimplifiedAccessPage';
 import { WelcomePage } from './pages/WelcomePage';
+
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useApp();
+  if (!isAuthenticated) {
+    return <Navigate to="/conta" replace />;
+  }
+  return <>{children}</>;
+}
 
 function AppRoutes({
   swUpdateAvailable,
@@ -21,7 +29,7 @@ function AppRoutes({
   swUpdateAvailable: boolean;
   onApplySwUpdate: () => void;
 }) {
-  const { ready, profile } = useApp();
+  const { ready } = useApp();
 
   if (!ready) {
     return (
@@ -36,88 +44,102 @@ function AppRoutes({
 
   return (
     <Routes>
-      {/* Onboarding / Access flows */}
+      {/* Public Auth / Welcome routes (no guest/simplified access) */}
       <Route path="/boas-vindas" element={<WelcomePage />} />
-      <Route path="/acesso-simplificado" element={<SimplifiedAccessPage />} />
+      <Route path="/acesso-simplificado" element={<Navigate to="/conta" replace />} />
       <Route path="/conta" element={<AccountPage />} />
 
       {/* Guided Diagnostic (no bottom nav for full focus during worship service) */}
       <Route
         path="/diagnostico/:sessionId"
         element={
-          <AppShell hideBottomNav swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <DiagnosticPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell hideBottomNav swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <DiagnosticPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
 
-      {/* Main App Shell */}
+      {/* Main App Shell — all routes require an authenticated account */}
       <Route
         path="/"
         element={
-          !profile.onboardingCompleted ? (
-            <Navigate to="/boas-vindas" replace />
-          ) : (
+          <RequireAuth>
             <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
               <HomePage />
             </AppShell>
-          )
+          </RequireAuth>
         }
       />
       <Route
         path="/setores"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <SectorsPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <SectorsPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/setores/:id"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <SectorDetailPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <SectorDetailPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/ocorrencias/nova"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <NewOccurrencePage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <NewOccurrencePage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/ocorrencias/:id"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <OccurrenceDetailPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <OccurrenceDetailPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/historico"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <HistoryPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <HistoryPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/perfil"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <ProfilePage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <ProfilePage />
+            </AppShell>
+          </RequireAuth>
         }
       />
       <Route
         path="/admin"
         element={
-          <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
-            <AdminPage />
-          </AppShell>
+          <RequireAuth>
+            <AppShell swUpdateAvailable={swUpdateAvailable} onApplySwUpdate={onApplySwUpdate}>
+              <AdminPage />
+            </AppShell>
+          </RequireAuth>
         }
       />
 
