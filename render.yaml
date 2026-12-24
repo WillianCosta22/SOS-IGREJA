@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: sos-igreja-api
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm ci && npm run build:shared && npm run build:api
+    startCommand: npm run db:migrate && node apps/api/dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: USE_PGLITE
+        value: "false"

@@ -1,0 +1,345 @@
+import { z } from 'zod';
+import {
+  CHURCH_ROLES,
+  DIAGNOSTIC_RESULTS,
+  DIAGNOSTIC_SESSION_STATUSES,
+  OCCURRENCE_STATUSES,
+  OPTION_TONES,
+  ORIGIN_MODES,
+  PROCEDURE_STATUSES,
+  SECTOR_CATEGORIES,
+  SYNC_ENTITY_TYPES,
+  SYNC_OPERATION_TYPES,
+} from './constants.js';
+
+export const uuidSchema = z.string().uuid();
+
+// --- Auth ---
+export const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Informe seu nome (mínimo 2 caracteres).').max(120),
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+  password: z
+    .string()
+    .min(8, 'A senha deve ter pelo menos 8 caracteres.')
+    .max(128),
+  churchName: z.string().trim().min(2).max(160).optional(),
+  churchCity: z.string().trim().max(100).optional(),
+  churchState: z.string().trim().max(2).optional(),
+});
+export type RegisterInput = z.infer<typeof registerSchema>;
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+  password: z.string().min(1, 'Informe sua senha.').max(128),
+});
+export type LoginInput = z.infer<typeof loginSchema>;
+
+export const refreshSchema = z.object({
+  refreshToken: z.string().min(16),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email('Informe um e-mail válido.').max(160).toLowerCase(),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16),
+  newPassword: z.string().min(8, 'A nova senha deve ter pelo menos 8 caracteres.').max(128),
+});
+
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+});
+
+// --- Churches & Memberships ---
+export const createChurchSchema = z.object({
+  name: z.string().trim().min(2, 'Informe o nome da igreja.').max(160),
+  city: z.string().trim().max(100).optional().nullable(),
+  state: z.string().trim().max(2).optional().nullable(),
+});
+export type CreateChurchInput = z.infer<typeof createChurchSchema>;
+
+export const updateChurchSchema = createChurchSchema.partial();
+
+export const addChurchMemberSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+  role: z.enum(CHURCH_ROLES).default('volunteer'),
+});
+
+export const updateChurchMemberSchema = z.object({
+  role: z.enum(CHURCH_ROLES).optional(),
+  isActive: z.boolean().optional(),
+});
+
+// --- Catalog ---
+export const sectorSchema = z.object({
+  id: uuidSchema,
+  slug: z.string().min(1).max(80),
+  name: z.string().min(1).max(100),
+  description: z.string().min(1).max(300),
+  category: z.enum(SECTOR_CATEGORIES),
+  icon: z.string().min(1).max(50),
+  sortOrder: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+  version: z.number().int().min(1).default(1),
+  updatedAt: z.string(),
+});
+export type SectorDTO = z.infer<typeof sectorSchema>;
+
+export const equipmentSchema = z.object({
+  id: uuidSchema,
+  sectorId: uuidSchema,
+  churchId: uuidSchema.nullable().optional(),
+  name: z.string().min(1).max(120),
+  description: z.string().max(300).nullable().optional(),
+  isCommon: z.boolean().default(true),
+  isActive: z.boolean().default(true),
+  updatedAt: z.string(),
+});
+export type EquipmentDTO = z.infer<typeof equipmentSchema>;
+
+export const problemSchema = z.object({
+  id: uuidSchema,
+  sectorId: uuidSchema,
+  title: z.string().min(1).max(140),
+  description: z.string().min(1).max(400),
+  keywords: z.array(z.string()).default([]),
+  frequencyScore: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+  version: z.number().int().min(1).default(1),
+  updatedAt: z.string(),
+});
+export type ProblemDTO = z.infer<typeof problemSchema>;
+
+export const procedureOptionSchema = z.object({
+  optionKey: z.string().min(1).max(80),
+  orderIndex: z.number().int().min(0),
+  label: z.string().min(1).max(200),
+  tone: z.enum(OPTION_TONES).default('neutral'),
+  nextStepKey: z.string().max(80).nullable().optional(),
+  stopsForSafety: z.boolean().default(false),
+  safetyStopMessage: z.string().max(600).nullable().optional(),
+  triggersResolutionPrompt: z.boolean().default(false),
+});
+export type ProcedureOptionDTO = z.infer<typeof procedureOptionSchema>;
+
+export const procedureStepSchema = z.object({
+  stepKey: z.string().min(1).max(80),
+  orderIndex: z.number().int().min(0),
+  title: z.string().min(1).max(140),
+  question: z.string().min(1).max(300),
+  guidance: z.string().max(600).nullable().optional(),
+  tipTitle: z.string().max(100).nullable().optional(),
+  tipText: z.string().max(500).nullable().optional(),
+  safetyWarning: z.string().max(600).nullable().optional(),
+  icon: z.string().max(50).default('help-circle'),
+  isTerminal: z.boolean().default(false),
+  terminalGuidance: z.string().max(600).nullable().optional(),
+  options: z.array(procedureOptionSchema).default([]),
+});
+export type ProcedureStepDTO = z.infer<typeof procedureStepSchema>;
+
+export const procedureVersionSchema = z.object({
+  id: uuidSchema,
+  procedureId: uuidSchema,
+  versionNumber: z.number().int().min(1),
+  status: z.enum(PROCEDURE_STATUSES),
+  changelog: z.string().max(400).nullable().optional(),
+  startStepKey: z.string().min(1).max(80),
+  isReviewableDemo: z.boolean().default(true),
+  publishedAt: z.string().nullable().optional(),
+  steps: z.array(procedureStepSchema),
+});
+export type ProcedureVersionDTO = z.infer<typeof procedureVersionSchema>;
+
+export const procedureSchema = z.object({
+  id: uuidSchema,
+  problemId: uuidSchema,
+  sectorId: uuidSchema,
+  name: z.string().min(1).max(160),
+  description: z.string().min(1).max(400),
+  isReviewableDemo: z.boolean().default(true),
+  relatedEquipmentIds: z.array(uuidSchema).default([]),
+  isActive: z.boolean().default(true),
+  version: z.number().int().min(1).default(1),
+  activeVersion: procedureVersionSchema.nullable().optional(),
+  updatedAt: z.string(),
+});
+export type ProcedureDTO = z.infer<typeof procedureSchema>;
+
+// --- Occurrences & Diagnostics ---
+export const createOccurrenceSchema = z.object({
+  id: uuidSchema.optional(),
+  churchId: uuidSchema.optional(),
+  sectorId: uuidSchema,
+  problemId: uuidSchema.nullable().optional(),
+  customProblemTitle: z.string().trim().max(160).nullable().optional(),
+  equipmentId: uuidSchema.nullable().optional(),
+  equipmentLabel: z.string().trim().max(160).nullable().optional(),
+  sourceOccurrenceId: uuidSchema.nullable().optional(),
+  originMode: z.enum(ORIGIN_MODES).default('authenticated'),
+  description: z.string().trim().max(2000).default(''),
+  status: z.enum(OCCURRENCE_STATUSES).default('em_andamento'),
+  resolutionSummary: z.string().trim().max(1000).nullable().optional(),
+  occurredAt: z.string().optional(),
+});
+export type CreateOccurrenceInput = z.infer<typeof createOccurrenceSchema>;
+
+export const updateOccurrenceSchema = z.object({
+  problemId: uuidSchema.nullable().optional(),
+  customProblemTitle: z.string().trim().max(160).nullable().optional(),
+  equipmentId: uuidSchema.nullable().optional(),
+  equipmentLabel: z.string().trim().max(160).nullable().optional(),
+  description: z.string().trim().max(2000).optional(),
+  status: z.enum(OCCURRENCE_STATUSES).optional(),
+  resolutionSummary: z.string().trim().max(1000).nullable().optional(),
+  baseVersion: z.number().int().min(1).optional(),
+});
+export type UpdateOccurrenceInput = z.infer<typeof updateOccurrenceSchema>;
+
+export const diagnosticAnswerInputSchema = z.object({
+  id: uuidSchema.optional(),
+  stepKey: z.string().min(1).max(80),
+  stepTitle: z.string().min(1).max(160),
+  questionText: z.string().min(1).max(400),
+  optionKey: z.string().min(1).max(80),
+  optionLabel: z.string().min(1).max(240),
+  isInvalidated: z.boolean().default(false),
+  answeredAt: z.string().optional(),
+});
+export type DiagnosticAnswerInput = z.infer<typeof diagnosticAnswerInputSchema>;
+
+export const createDiagnosticSessionSchema = z.object({
+  id: uuidSchema.optional(),
+  churchId: uuidSchema.optional(),
+  occurrenceId: uuidSchema,
+  procedureId: uuidSchema,
+  procedureVersionId: uuidSchema,
+  currentStepKey: z.string().min(1).max(80),
+  status: z.enum(DIAGNOSTIC_SESSION_STATUSES).default('em_andamento'),
+  startedAt: z.string().optional(),
+});
+export type CreateDiagnosticSessionInput = z.infer<typeof createDiagnosticSessionSchema>;
+
+export const updateDiagnosticSessionSchema = z.object({
+  status: z.enum(DIAGNOSTIC_SESSION_STATUSES).optional(),
+  currentStepKey: z.string().min(1).max(80).optional(),
+  result: z.enum(DIAGNOSTIC_RESULTS).nullable().optional(),
+  resultNotes: z.string().trim().max(1500).nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+  answers: z.array(diagnosticAnswerInputSchema).optional(),
+  baseVersion: z.number().int().min(1).optional(),
+});
+export type UpdateDiagnosticSessionInput = z.infer<typeof updateDiagnosticSessionSchema>;
+
+// --- Sync ---
+export const syncOperationItemSchema = z.object({
+  id: uuidSchema,
+  idempotencyKey: z.string().min(8).max(120),
+  entityType: z.enum(SYNC_ENTITY_TYPES),
+  entityId: uuidSchema,
+  operation: z.enum(SYNC_OPERATION_TYPES),
+  payload: z.record(z.unknown()),
+  baseVersion: z.number().int().min(1).nullable().optional(),
+  clientUpdatedAt: z.string(),
+});
+export type SyncOperationItem = z.infer<typeof syncOperationItemSchema>;
+
+export const syncPushSchema = z.object({
+  churchId: uuidSchema,
+  operations: z.array(syncOperationItemSchema).min(1).max(100),
+});
+export type SyncPushInput = z.infer<typeof syncPushSchema>;
+
+export const syncPullQuerySchema = z.object({
+  churchId: uuidSchema,
+  cursor: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+
+export interface SyncPushResultItem {
+  operationId: string;
+  idempotencyKey: string;
+  entityType: string;
+  entityId: string;
+  status: 'applied' | 'duplicate' | 'conflict' | 'rejected';
+  serverVersion?: number;
+  serverSeq?: number;
+  serverRecord?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface SyncPushResponse {
+  results: SyncPushResultItem[];
+  serverTime: string;
+}
+
+// --- Migrate Local Records ---
+export const migrateLocalDataSchema = z.object({
+  churchId: uuidSchema,
+  confirmed: z.literal(true, {
+    errorMap: () => ({ message: 'Confirme explicitamente a igreja de destino antes de migrar.' }),
+  }),
+  occurrences: z.array(z.record(z.unknown())).default([]),
+  diagnosticSessions: z.array(z.record(z.unknown())).default([]),
+  diagnosticAnswers: z.array(z.record(z.unknown())).default([]),
+  occurrenceEvents: z.array(z.record(z.unknown())).default([]),
+});
+export type MigrateLocalDataInput = z.infer<typeof migrateLocalDataSchema>;
+
+// --- Admin ---
+export const adminCreateSectorSchema = z.object({
+  slug: z.string().trim().min(2).max(80).regex(/^[a-z0-9-]+$/),
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().min(2).max(300),
+  category: z.enum(SECTOR_CATEGORIES),
+  icon: z.string().trim().min(1).max(50).default('wrench'),
+  sortOrder: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const adminCreateProblemSchema = z.object({
+  sectorId: uuidSchema,
+  title: z.string().trim().min(2).max(140),
+  description: z.string().trim().min(2).max(400),
+  keywords: z.array(z.string().trim().min(1).max(40)).default([]),
+  frequencyScore: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const adminCreateEquipmentSchema = z.object({
+  sectorId: uuidSchema,
+  churchId: uuidSchema.nullable().optional(),
+  name: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(300).nullable().optional(),
+  isCommon: z.boolean().default(true),
+});
+
+export const adminCreateProcedureSchema = z.object({
+  problemId: uuidSchema,
+  sectorId: uuidSchema,
+  name: z.string().trim().min(2).max(160),
+  description: z.string().trim().min(2).max(400),
+  isReviewableDemo: z.boolean().default(false),
+  startStepKey: z.string().min(1).max(80),
+  changelog: z.string().max(400).optional(),
+  steps: z.array(procedureStepSchema).min(1),
+  publishImmediately: z.boolean().default(false),
+});
+
+export const adminCreateProcedureVersionSchema = z.object({
+  startStepKey: z.string().min(1).max(80),
+  changelog: z.string().max(400).optional(),
+  steps: z.array(procedureStepSchema).min(1),
+  isReviewableDemo: z.boolean().default(false),
+});
+
+// --- Catalog Response ---
+export interface CatalogPayload {
+  schemaVersion: number;
+  generatedAt: string;
+  sectors: SectorDTO[];
+  equipment: EquipmentDTO[];
+  problems: ProblemDTO[];
+  procedures: ProcedureDTO[];
+}
