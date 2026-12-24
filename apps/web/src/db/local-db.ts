@@ -23,8 +23,10 @@ export interface LocalProfile {
   reducedMotion: boolean;
   activeChurchId: string | null;
   activeChurchRole: string | null;
+  activeChurchLogoUrl?: string | null;
   userId: string | null;
   userEmail: string | null;
+  avatarUrl?: string | null;
   isPlatformAdmin: boolean;
   onboardingCompleted: boolean;
   updatedAt: string;
@@ -179,8 +181,10 @@ export const DEFAULT_PROFILE: LocalProfile = {
   reducedMotion: false,
   activeChurchId: null,
   activeChurchRole: null,
+  activeChurchLogoUrl: null,
   userId: null,
   userEmail: null,
+  avatarUrl: null,
   isPlatformAdmin: false,
   onboardingCompleted: false,
   updatedAt: new Date().toISOString(),

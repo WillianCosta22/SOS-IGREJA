@@ -65,6 +65,18 @@ export const CHURCH_ROLE_LABELS: Record<ChurchRole, string> = {
   volunteer: 'Voluntário',
 };
 
+export const JOIN_REQUEST_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export type JoinRequestStatus = (typeof JOIN_REQUEST_STATUSES)[number];
+
+export const JOIN_REQUEST_STATUS_LABELS: Record<JoinRequestStatus, string> = {
+  pending: 'Aguardando aprovação',
+  approved: 'Aprovada',
+  rejected: 'Recusada',
+};
+
+export const MAX_IMAGE_BYTES = 250 * 1024;
+export const MAX_IMAGE_DATA_URL_LENGTH = 350_000;
+
 export const PROCEDURE_STATUSES = ['draft', 'published', 'archived'] as const;
 export type ProcedureStatus = (typeof PROCEDURE_STATUSES)[number];
 

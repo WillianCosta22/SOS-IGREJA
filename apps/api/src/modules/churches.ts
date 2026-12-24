@@ -1,14 +1,17 @@
 import crypto from 'node:crypto';
 import {
   addChurchMemberSchema,
+  churchSearchQuerySchema,
   createChurchSchema,
+  createJoinRequestSchema,
+  listJoinRequestsQuerySchema,
   updateChurchMemberSchema,
   updateChurchSchema,
 } from '@sos-igreja/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { DatabaseConnection } from '../db/client.js';
-import { auditLogs, churches, churchMemberships, users } from '../db/schema.js';
+import { auditLogs, churches, churchJoinRequests, churchMemberships, users } from '../db/schema.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
 import { slugify } from '../utils/security.js';
 
@@ -26,6 +29,7 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
         slug: churches.slug,
         city: churches.city,
         state: churches.state,
+        logoUrl: churches.logoUrl,
         role: churchMemberships.role,
         createdAt: churches.createdAt,
         updatedAt: churches.updatedAt,
@@ -48,6 +52,76 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
     };
   });
 
+  app.get('/churches/search', {
+    schema: {
+      tags: ['Igrejas'],
+      summary: 'Pesquisar igrejas cadastradas na plataforma (nome, cidade, logo e vínculo atual)',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { q } = churchSearchQuerySchema.parse(request.query ?? {});
+    const trimmed = q.trim();
+
+    const baseWhere = isNull(churches.deletedAt);
+    const whereClause = trimmed
+      ? and(
+          baseWhere,
+          or(ilike(churches.name, `%${trimmed}%`), ilike(churches.city, `%${trimmed}%`)),
+        )
+      : baseWhere;
+
+    const [churchRows, membershipRows, pendingRows] = await Promise.all([
+      db
+        .select({
+          id: churches.id,
+          name: churches.name,
+          slug: churches.slug,
+          city: churches.city,
+          state: churches.state,
+          logoUrl: churches.logoUrl,
+        })
+        .from(churches)
+        .where(whereClause)
+        .orderBy(asc(churches.name))
+        .limit(30),
+      db
+        .select({
+          churchId: churchMemberships.churchId,
+          role: churchMemberships.role,
+        })
+        .from(churchMemberships)
+        .where(and(eq(churchMemberships.userId, user.sub), eq(churchMemberships.isActive, true))),
+      db
+        .select({
+          id: churchJoinRequests.id,
+          churchId: churchJoinRequests.churchId,
+        })
+        .from(churchJoinRequests)
+        .where(and(eq(churchJoinRequests.userId, user.sub), eq(churchJoinRequests.status, 'pending'))),
+    ]);
+
+    const memberMap = new Map(membershipRows.map((m) => [m.churchId, m.role]));
+    const pendingMap = new Map(pendingRows.map((p) => [p.churchId, p.id]));
+
+    return {
+      data: churchRows.map((c) => {
+        const memberRole = memberMap.get(c.id) ?? null;
+        const pendingRequestId = pendingMap.get(c.id) ?? null;
+        const relation: 'member' | 'pending' | 'none' = memberRole
+          ? 'member'
+          : pendingRequestId
+            ? 'pending'
+            : 'none';
+        return {
+          ...c,
+          relation,
+          role: memberRole,
+          pendingRequestId,
+        };
+      }),
+    };
+  });
+
   app.post('/churches', {
     schema: { tags: ['Igrejas'], summary: 'Criar nova igreja (usuário se torna owner)' },
   }, async (request, reply) => {
@@ -62,6 +136,7 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
         slug,
         city: input.city ?? null,
         state: input.state?.toUpperCase() ?? null,
+        logoUrl: input.logoUrl ?? null,
       })
       .returning();
     const church = inserted[0]!;
@@ -113,11 +188,11 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
   });
 
   app.patch('/churches/:id', {
-    schema: { tags: ['Igrejas'], summary: 'Atualizar dados da igreja (owner/admin)' },
+    schema: { tags: ['Igrejas'], summary: 'Atualizar dados e logo da igreja (owner/admin/leader)' },
   }, async (request, reply) => {
     const user = await requireAuth(request, reply);
     const { id } = request.params as { id: string };
-    await requireChurchAccess(db, user, id, ['owner', 'admin']);
+    await requireChurchAccess(db, user, id, ['owner', 'admin', 'leader']);
     const input = updateChurchSchema.parse(request.body);
 
     const updated = await db
@@ -126,12 +201,18 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.city !== undefined ? { city: input.city } : {}),
         ...(input.state !== undefined ? { state: input.state?.toUpperCase() ?? null } : {}),
+        ...(input.logoUrl !== undefined ? { logoUrl: input.logoUrl } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(churches.id, id), isNull(churches.deletedAt)))
       .returning();
-    if (!updated[0]) throw new AppError(404, 'CHURCH_NOT_FOUND', 'Igreja não encontrada.');
-    return updated[0];
+    const church = updated[0];
+    if (!church) throw new AppError(404, 'CHURCH_NOT_FOUND', 'Igreja não encontrada.');
+    return {
+      ...church,
+      createdAt: church.createdAt.toISOString(),
+      updatedAt: church.updatedAt.toISOString(),
+    };
   });
 
   app.get('/churches/:id/members', {
@@ -147,6 +228,7 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
         userId: users.id,
         name: users.name,
         email: users.email,
+        avatarUrl: users.avatarUrl,
         role: churchMemberships.role,
         isActive: churchMemberships.isActive,
         createdAt: churchMemberships.createdAt,
@@ -169,7 +251,7 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
     const input = addChurchMemberSchema.parse(request.body);
 
     const targetRows = await db
-      .select({ id: users.id, name: users.name, email: users.email })
+      .select({ id: users.id, name: users.name, email: users.email, avatarUrl: users.avatarUrl })
       .from(users)
       .where(and(eq(users.email, input.email), isNull(users.deletedAt)));
     const target = targetRows[0];
@@ -192,7 +274,9 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
         .set({ role: input.role, isActive: true, updatedAt: new Date() })
         .where(eq(churchMemberships.id, existing[0].id))
         .returning();
-      return { member: { ...updated[0], name: target.name, email: target.email } };
+      return {
+        member: { ...updated[0], name: target.name, email: target.email, avatarUrl: target.avatarUrl },
+      };
     }
 
     const inserted = await db
@@ -209,7 +293,9 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
       metadata: { targetUserId: target.id, role: input.role },
     });
 
-    reply.code(201).send({ member: { ...inserted[0], name: target.name, email: target.email } });
+    reply.code(201).send({
+      member: { ...inserted[0], name: target.name, email: target.email, avatarUrl: target.avatarUrl },
+    });
   });
 
   app.patch('/churches/:id/members/:memberId', {
@@ -232,5 +318,373 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
 
     if (!updated[0]) throw new AppError(404, 'MEMBER_NOT_FOUND', 'Membro não encontrado.');
     return { member: updated[0] };
+  });
+
+  // ---------- Join Requests (Solicitações de entrada) ----------
+
+  app.post('/churches/:churchId/join-requests', {
+    schema: { tags: ['Igrejas'], summary: 'Solicitar entrada em uma igreja' },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId } = request.params as { churchId: string };
+    const input = createJoinRequestSchema.parse(request.body ?? {});
+
+    const churchRows = await db
+      .select({
+        id: churches.id,
+        name: churches.name,
+        city: churches.city,
+        state: churches.state,
+        logoUrl: churches.logoUrl,
+      })
+      .from(churches)
+      .where(and(eq(churches.id, churchId), isNull(churches.deletedAt)));
+    const church = churchRows[0];
+    if (!church) throw new AppError(404, 'CHURCH_NOT_FOUND', 'Igreja não encontrada.');
+
+    const existingMembership = await db
+      .select({ id: churchMemberships.id })
+      .from(churchMemberships)
+      .where(
+        and(
+          eq(churchMemberships.churchId, churchId),
+          eq(churchMemberships.userId, user.sub),
+          eq(churchMemberships.isActive, true),
+        ),
+      );
+    if (existingMembership.length > 0) {
+      throw new AppError(409, 'ALREADY_MEMBER', 'Você já faz parte desta igreja.');
+    }
+
+    const existingPending = await db
+      .select({ id: churchJoinRequests.id })
+      .from(churchJoinRequests)
+      .where(
+        and(
+          eq(churchJoinRequests.churchId, churchId),
+          eq(churchJoinRequests.userId, user.sub),
+          eq(churchJoinRequests.status, 'pending'),
+        ),
+      );
+    if (existingPending.length > 0) {
+      throw new AppError(
+        409,
+        'JOIN_REQUEST_ALREADY_PENDING',
+        'Você já possui uma solicitação pendente para esta igreja.',
+      );
+    }
+
+    const inserted = await db
+      .insert(churchJoinRequests)
+      .values({
+        churchId,
+        userId: user.sub,
+        status: 'pending',
+        message: input.message ?? null,
+      })
+      .returning();
+    const created = inserted[0]!;
+
+    await db.insert(auditLogs).values({
+      actorUserId: user.sub,
+      churchId,
+      action: 'church_join_request.created',
+      entityType: 'church_join_request',
+      entityId: created.id,
+      metadata: { churchName: church.name },
+    });
+
+    reply.code(201).send({
+      request: {
+        ...created,
+        reviewedAt: created.reviewedAt ? created.reviewedAt.toISOString() : null,
+        createdAt: created.createdAt.toISOString(),
+        updatedAt: created.updatedAt.toISOString(),
+      },
+      church,
+    });
+  });
+
+  app.get('/users/me/join-requests', {
+    schema: { tags: ['Usuários'], summary: 'Listar solicitações de entrada enviadas pelo usuário' },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const rows = await db
+      .select({
+        id: churchJoinRequests.id,
+        churchId: churchJoinRequests.churchId,
+        status: churchJoinRequests.status,
+        message: churchJoinRequests.message,
+        reviewedAt: churchJoinRequests.reviewedAt,
+        createdAt: churchJoinRequests.createdAt,
+        updatedAt: churchJoinRequests.updatedAt,
+        churchName: churches.name,
+        churchCity: churches.city,
+        churchState: churches.state,
+        churchLogoUrl: churches.logoUrl,
+      })
+      .from(churchJoinRequests)
+      .innerJoin(churches, eq(churches.id, churchJoinRequests.churchId))
+      .where(and(eq(churchJoinRequests.userId, user.sub), isNull(churches.deletedAt)))
+      .orderBy(desc(churchJoinRequests.createdAt));
+
+    return {
+      data: rows.map((r) => ({
+        id: r.id,
+        churchId: r.churchId,
+        status: r.status,
+        message: r.message,
+        reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+        church: {
+          id: r.churchId,
+          name: r.churchName,
+          city: r.churchCity,
+          state: r.churchState,
+          logoUrl: r.churchLogoUrl,
+        },
+      })),
+    };
+  });
+
+  app.delete('/churches/:churchId/join-requests/me', {
+    schema: { tags: ['Igrejas'], summary: 'Cancelar própria solicitação pendente de entrada' },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId } = request.params as { churchId: string };
+
+    const deleted = await db
+      .delete(churchJoinRequests)
+      .where(
+        and(
+          eq(churchJoinRequests.churchId, churchId),
+          eq(churchJoinRequests.userId, user.sub),
+          eq(churchJoinRequests.status, 'pending'),
+        ),
+      )
+      .returning({ id: churchJoinRequests.id });
+
+    if (!deleted[0]) {
+      throw new AppError(
+        404,
+        'JOIN_REQUEST_NOT_FOUND',
+        'Nenhuma solicitação pendente encontrada para esta igreja.',
+      );
+    }
+
+    return { ok: true };
+  });
+
+  app.get('/churches/:churchId/join-requests', {
+    schema: {
+      tags: ['Igrejas'],
+      summary: 'Listar solicitações de entrada de uma igreja (owner/admin/leader)',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId } = request.params as { churchId: string };
+    await requireChurchAccess(db, user, churchId, ['owner', 'admin', 'leader']);
+
+    const { status } = listJoinRequestsQuerySchema.parse(request.query ?? {});
+    const whereClause =
+      status && status !== 'all'
+        ? and(eq(churchJoinRequests.churchId, churchId), eq(churchJoinRequests.status, status))
+        : eq(churchJoinRequests.churchId, churchId);
+
+    const rows = await db
+      .select({
+        id: churchJoinRequests.id,
+        churchId: churchJoinRequests.churchId,
+        userId: churchJoinRequests.userId,
+        status: churchJoinRequests.status,
+        message: churchJoinRequests.message,
+        reviewedBy: churchJoinRequests.reviewedBy,
+        reviewedAt: churchJoinRequests.reviewedAt,
+        createdAt: churchJoinRequests.createdAt,
+        updatedAt: churchJoinRequests.updatedAt,
+        userName: users.name,
+        userEmail: users.email,
+        userAvatarUrl: users.avatarUrl,
+      })
+      .from(churchJoinRequests)
+      .innerJoin(users, eq(users.id, churchJoinRequests.userId))
+      .where(whereClause)
+      .orderBy(desc(churchJoinRequests.createdAt));
+
+    const sorted = [...rows].sort((a, b) => {
+      if (a.status === 'pending' && b.status !== 'pending') return -1;
+      if (a.status !== 'pending' && b.status === 'pending') return 1;
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    });
+
+    return {
+      data: sorted.map((r) => ({
+        id: r.id,
+        churchId: r.churchId,
+        userId: r.userId,
+        status: r.status,
+        message: r.message,
+        reviewedBy: r.reviewedBy,
+        reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+        user: {
+          id: r.userId,
+          name: r.userName,
+          email: r.userEmail,
+          avatarUrl: r.userAvatarUrl,
+        },
+      })),
+    };
+  });
+
+  app.post('/churches/:churchId/join-requests/:requestId/approve', {
+    schema: {
+      tags: ['Igrejas'],
+      summary: 'Aprovar solicitação de entrada e adicionar membro à igreja (owner/admin/leader)',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId, requestId } = request.params as { churchId: string; requestId: string };
+    await requireChurchAccess(db, user, churchId, ['owner', 'admin', 'leader']);
+
+    const reqRows = await db
+      .select()
+      .from(churchJoinRequests)
+      .where(and(eq(churchJoinRequests.id, requestId), eq(churchJoinRequests.churchId, churchId)));
+    const joinReq = reqRows[0];
+    if (!joinReq) {
+      throw new AppError(404, 'JOIN_REQUEST_NOT_FOUND', 'Solicitação de entrada não encontrada.');
+    }
+    if (joinReq.status !== 'pending') {
+      throw new AppError(
+        409,
+        'JOIN_REQUEST_NOT_PENDING',
+        'Esta solicitação já foi analisada anteriormente.',
+      );
+    }
+
+    const now = new Date();
+    const updatedReqRows = await db
+      .update(churchJoinRequests)
+      .set({
+        status: 'approved',
+        reviewedBy: user.sub,
+        reviewedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(churchJoinRequests.id, requestId))
+      .returning();
+    const updatedReq = updatedReqRows[0]!;
+
+    const existingMembership = await db
+      .select()
+      .from(churchMemberships)
+      .where(
+        and(eq(churchMemberships.churchId, churchId), eq(churchMemberships.userId, joinReq.userId)),
+      );
+
+    let membership;
+    if (existingMembership[0]) {
+      const reactivated = await db
+        .update(churchMemberships)
+        .set({ isActive: true, updatedAt: now })
+        .where(eq(churchMemberships.id, existingMembership[0].id))
+        .returning();
+      membership = reactivated[0]!;
+    } else {
+      const inserted = await db
+        .insert(churchMemberships)
+        .values({
+          churchId,
+          userId: joinReq.userId,
+          role: 'volunteer',
+          isActive: true,
+        })
+        .returning();
+      membership = inserted[0]!;
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: user.sub,
+      churchId,
+      action: 'church_join_request.approved',
+      entityType: 'church_join_request',
+      entityId: requestId,
+      metadata: { targetUserId: joinReq.userId, membershipId: membership.id },
+    });
+
+    return {
+      request: {
+        ...updatedReq,
+        reviewedAt: updatedReq.reviewedAt ? updatedReq.reviewedAt.toISOString() : null,
+        createdAt: updatedReq.createdAt.toISOString(),
+        updatedAt: updatedReq.updatedAt.toISOString(),
+      },
+      membership: {
+        ...membership,
+        createdAt: membership.createdAt.toISOString(),
+        updatedAt: membership.updatedAt.toISOString(),
+      },
+    };
+  });
+
+  app.post('/churches/:churchId/join-requests/:requestId/reject', {
+    schema: {
+      tags: ['Igrejas'],
+      summary: 'Recusar solicitação de entrada na igreja (owner/admin/leader)',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId, requestId } = request.params as { churchId: string; requestId: string };
+    await requireChurchAccess(db, user, churchId, ['owner', 'admin', 'leader']);
+
+    const reqRows = await db
+      .select()
+      .from(churchJoinRequests)
+      .where(and(eq(churchJoinRequests.id, requestId), eq(churchJoinRequests.churchId, churchId)));
+    const joinReq = reqRows[0];
+    if (!joinReq) {
+      throw new AppError(404, 'JOIN_REQUEST_NOT_FOUND', 'Solicitação de entrada não encontrada.');
+    }
+    if (joinReq.status !== 'pending') {
+      throw new AppError(
+        409,
+        'JOIN_REQUEST_NOT_PENDING',
+        'Esta solicitação já foi analisada anteriormente.',
+      );
+    }
+
+    const now = new Date();
+    const updatedReqRows = await db
+      .update(churchJoinRequests)
+      .set({
+        status: 'rejected',
+        reviewedBy: user.sub,
+        reviewedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(churchJoinRequests.id, requestId))
+      .returning();
+    const updatedReq = updatedReqRows[0]!;
+
+    await db.insert(auditLogs).values({
+      actorUserId: user.sub,
+      churchId,
+      action: 'church_join_request.rejected',
+      entityType: 'church_join_request',
+      entityId: requestId,
+      metadata: { targetUserId: joinReq.userId },
+    });
+
+    return {
+      request: {
+        ...updatedReq,
+        reviewedAt: updatedReq.reviewedAt ? updatedReq.reviewedAt.toISOString() : null,
+        createdAt: updatedReq.createdAt.toISOString(),
+        updatedAt: updatedReq.updatedAt.toISOString(),
+      },
+    };
   });
 }

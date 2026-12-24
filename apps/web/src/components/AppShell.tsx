@@ -86,7 +86,16 @@ export function AppShell({
             onClick={() => void triggerSync(true)}
           />
           {profile.churchName && (
-            <p className="text-xs text-slate-500 px-1 truncate">{profile.churchName}</p>
+            <div className="flex items-center gap-2 px-1">
+              {profile.activeChurchLogoUrl && (
+                <img
+                  src={profile.activeChurchLogoUrl}
+                  alt={profile.churchName}
+                  className="w-6 h-6 rounded-lg object-cover border border-slate-200 shrink-0"
+                />
+              )}
+              <p className="text-xs text-slate-600 font-medium truncate">{profile.churchName}</p>
+            </div>
           )}
         </div>
       </aside>

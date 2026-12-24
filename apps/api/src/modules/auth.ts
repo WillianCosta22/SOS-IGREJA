@@ -6,6 +6,7 @@ import {
   refreshSchema,
   registerSchema,
   resetPasswordSchema,
+  updateAvatarSchema,
   updateProfileSchema,
 } from '@sos-igreja/shared';
 import { and, eq, gt, isNull } from 'drizzle-orm';
@@ -69,6 +70,7 @@ export function registerAuthRoutes(
         slug: churches.slug,
         city: churches.city,
         state: churches.state,
+        logoUrl: churches.logoUrl,
         role: churchMemberships.role,
       })
       .from(churchMemberships)
@@ -103,12 +105,14 @@ export function registerAuthRoutes(
         name: input.name,
         email: input.email,
         passwordHash,
+        avatarUrl: input.avatarUrl ?? null,
         isPlatformAdmin: false,
       })
       .returning({
         id: users.id,
         name: users.name,
         email: users.email,
+        avatarUrl: users.avatarUrl,
         isPlatformAdmin: users.isPlatformAdmin,
       });
 
@@ -124,6 +128,7 @@ export function registerAuthRoutes(
           slug: uniqueSlug,
           city: input.churchCity ?? null,
           state: input.churchState?.toUpperCase() ?? null,
+          logoUrl: input.churchLogoUrl ?? null,
         })
         .returning({ id: churches.id });
       const churchId = insertedChurch[0]!.id;
@@ -176,6 +181,7 @@ export function registerAuthRoutes(
       id: user.id,
       name: user.name,
       email: user.email,
+      avatarUrl: user.avatarUrl,
       isPlatformAdmin: user.isPlatformAdmin,
     };
     const tokens = await issueSessionTokens(safeUser, request.headers['user-agent']);
@@ -228,6 +234,7 @@ export function registerAuthRoutes(
       id: user.id,
       name: user.name,
       email: user.email,
+      avatarUrl: user.avatarUrl,
       isPlatformAdmin: user.isPlatformAdmin,
     };
     const tokens = await issueSessionTokens(safeUser, request.headers['user-agent']);
@@ -329,6 +336,7 @@ export function registerAuthRoutes(
         id: users.id,
         name: users.name,
         email: users.email,
+        avatarUrl: users.avatarUrl,
         isPlatformAdmin: users.isPlatformAdmin,
         createdAt: users.createdAt,
       })
@@ -344,20 +352,46 @@ export function registerAuthRoutes(
   });
 
   app.patch('/users/me', {
-    schema: { tags: ['Usuários'], summary: 'Atualizar perfil do usuário autenticado' },
+    schema: { tags: ['Usuários'], summary: 'Atualizar perfil e foto do usuário autenticado' },
   }, async (request, reply) => {
     const jwtUser = await requireAuth(request, reply);
     const input = updateProfileSchema.parse(request.body);
     const updated = await db
       .update(users)
-      .set({ name: input.name, updatedAt: new Date() })
+      .set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(users.id, jwtUser.sub))
       .returning({
         id: users.id,
         name: users.name,
         email: users.email,
+        avatarUrl: users.avatarUrl,
         isPlatformAdmin: users.isPlatformAdmin,
       });
+    if (!updated[0]) throw new AppError(404, 'USER_NOT_FOUND', 'Usuário não encontrado.');
+    return { user: updated[0] };
+  });
+
+  app.patch('/users/me/avatar', {
+    schema: { tags: ['Usuários'], summary: 'Atualizar ou remover foto de perfil do usuário autenticado' },
+  }, async (request, reply) => {
+    const jwtUser = await requireAuth(request, reply);
+    const input = updateAvatarSchema.parse(request.body);
+    const updated = await db
+      .update(users)
+      .set({ avatarUrl: input.avatarUrl, updatedAt: new Date() })
+      .where(eq(users.id, jwtUser.sub))
+      .returning({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        isPlatformAdmin: users.isPlatformAdmin,
+      });
+    if (!updated[0]) throw new AppError(404, 'USER_NOT_FOUND', 'Usuário não encontrado.');
     return { user: updated[0] };
   });
 

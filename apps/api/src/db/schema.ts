@@ -20,6 +20,7 @@ export const users = pgTable(
     name: varchar('name', { length: 120 }).notNull(),
     email: varchar('email', { length: 160 }).notNull(),
     passwordHash: text('password_hash').notNull(),
+    avatarUrl: text('avatar_url'),
     isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -71,6 +72,7 @@ export const churches = pgTable(
     slug: varchar('slug', { length: 180 }).notNull(),
     city: varchar('city', { length: 100 }),
     state: varchar('state', { length: 2 }),
+    logoUrl: text('logo_url'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -96,6 +98,29 @@ export const churchMemberships = pgTable(
   (t) => [
     uniqueIndex('memberships_church_user_unique_idx').on(t.churchId, t.userId),
     index('memberships_user_idx').on(t.userId),
+  ],
+);
+
+export const churchJoinRequests = pgTable(
+  'church_join_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    churchId: uuid('church_id')
+      .notNull()
+      .references(() => churches.id, { onDelete: 'restrict' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    status: varchar('status', { length: 20 }).notNull().default('pending'),
+    message: varchar('message', { length: 300 }),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('join_requests_church_status_idx').on(t.churchId, t.status),
+    index('join_requests_user_idx').on(t.userId),
   ],
 );
 

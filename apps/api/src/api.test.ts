@@ -345,4 +345,260 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
     expect(stats.json().sectors).toBe(6);
     expect(stats.json().churches).toBe(2);
   });
+
+  it('Upload, validação e remoção de foto de perfil do usuário e logo da igreja', async () => {
+    // 1x1 PNG transparente em base64 (~95 bytes)
+    const validPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const oversizedDataUrl = `data:image/jpeg;base64,${'A'.repeat(360000)}`;
+
+    // Rejeita SVG (XSS) e imagem acima de 250 KB
+    const badSvg = await app.inject({
+      method: 'PATCH',
+      url: '/users/me/avatar',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: { avatarUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+    });
+    expect(badSvg.statusCode).toBe(400);
+
+    const tooBig = await app.inject({
+      method: 'PATCH',
+      url: '/users/me/avatar',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: { avatarUrl: oversizedDataUrl },
+    });
+    expect(tooBig.statusCode).toBe(400);
+
+    // Aceita PNG válido e persiste em GET /users/me
+    const okAvatar = await app.inject({
+      method: 'PATCH',
+      url: '/users/me/avatar',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: { avatarUrl: validPngDataUrl },
+    });
+    expect(okAvatar.statusCode).toBe(200);
+    expect(okAvatar.json().user.avatarUrl).toBe(validPngDataUrl);
+
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/users/me',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().user.avatarUrl).toBe(validPngDataUrl);
+
+    // Atualiza logo da igreja como owner (Igreja A)
+    const okLogo = await app.inject({
+      method: 'PATCH',
+      url: `/churches/${churchAId}`,
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: { logoUrl: validPngDataUrl },
+    });
+    expect(okLogo.statusCode).toBe(200);
+    expect(okLogo.json().logoUrl).toBe(validPngDataUrl);
+
+    // Usuário de outra igreja (B) recebe 403 ao tentar mudar logo da igreja A
+    const forbiddenLogo = await app.inject({
+      method: 'PATCH',
+      url: `/churches/${churchAId}`,
+      headers: { authorization: `Bearer ${tokenChurchB}` },
+      payload: { logoUrl: null },
+    });
+    expect(forbiddenLogo.statusCode).toBe(403);
+
+    // Remover avatar com null funciona
+    const removeAvatar = await app.inject({
+      method: 'PATCH',
+      url: '/users/me',
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+      payload: { avatarUrl: null },
+    });
+    expect(removeAvatar.statusCode).toBe(200);
+    expect(removeAvatar.json().user.avatarUrl).toBeNull();
+  });
+
+  it('Busca de igrejas (com nome e logo), solicitação de entrada, isolamento 403, aprovação e recusa', async () => {
+    const validLogo =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    // Novo voluntário cadastra-se SEM igreja e com foto de perfil
+    const regVol = await app.inject({
+      method: 'POST',
+      url: '/auth/register',
+      payload: {
+        name: 'Voluntário Novo',
+        email: 'voluntario-novo@teste.org',
+        password: 'Password123!',
+        avatarUrl: validLogo,
+      },
+    });
+    expect(regVol.statusCode).toBe(201);
+    expect(regVol.json().churches).toHaveLength(0);
+    const volToken = regVol.json().accessToken;
+
+    // Pesquisa igrejas na plataforma e vê nome + logo da Igreja Alfa
+    const searchRes = await app.inject({
+      method: 'GET',
+      url: '/churches/search?q=Alfa',
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    const alfa = searchRes.json().data.find((c: { id: string }) => c.id === churchAId);
+    expect(alfa).toBeDefined();
+    expect(alfa.name).toBe('Igreja Alfa');
+    expect(alfa.logoUrl).toBe(validLogo);
+    expect(alfa.relation).toBe('none');
+
+    // Envia solicitação de entrada na Igreja Alfa
+    const joinRes = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${volToken}` },
+      payload: { message: 'Sou da equipe de som!' },
+    });
+    expect(joinRes.statusCode).toBe(201);
+    const requestId = joinRes.json().request.id;
+
+    // Duplicata enquanto pendente retorna 409
+    const dupRes = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${volToken}` },
+      payload: {},
+    });
+    expect(dupRes.statusCode).toBe(409);
+
+    // Pesquisa agora indica relation: 'pending' e GET /users/me/join-requests lista o pedido
+    const searchAfter = await app.inject({
+      method: 'GET',
+      url: '/churches/search?q=Alfa',
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(searchAfter.json().data.find((c: { id: string }) => c.id === churchAId).relation).toBe('pending');
+
+    const myReqs = await app.inject({
+      method: 'GET',
+      url: '/users/me/join-requests',
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(myReqs.statusCode).toBe(200);
+    expect(myReqs.json().data).toHaveLength(1);
+    expect(myReqs.json().data[0].church.logoUrl).toBe(validLogo);
+
+    // Isolamento: usuário de outra igreja (B) e o próprio solicitante recebem 403 ao listar/aprovar
+    const listDeniedB = await app.inject({
+      method: 'GET',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${tokenChurchB}` },
+    });
+    expect(listDeniedB.statusCode).toBe(403);
+
+    const approveDeniedSelf = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests/${requestId}/approve`,
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(approveDeniedSelf.statusCode).toBe(403);
+
+    // Responsável (owner) da Igreja Alfa vê a solicitação com foto, nome e e-mail do solicitante
+    const listOwner = await app.inject({
+      method: 'GET',
+      url: `/churches/${churchAId}/join-requests?status=pending`,
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+    });
+    expect(listOwner.statusCode).toBe(200);
+    expect(listOwner.json().data).toHaveLength(1);
+    expect(listOwner.json().data[0].user.name).toBe('Voluntário Novo');
+    expect(listOwner.json().data[0].user.avatarUrl).toBe(validLogo);
+
+    // Owner aprova -> solicitante vira membro 'volunteer' da Igreja Alfa
+    const approveRes = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests/${requestId}/approve`,
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+    });
+    expect(approveRes.statusCode).toBe(200);
+    expect(approveRes.json().request.status).toBe('approved');
+    expect(approveRes.json().membership.role).toBe('volunteer');
+
+    const volChurches = await app.inject({
+      method: 'GET',
+      url: '/churches',
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(volChurches.statusCode).toBe(200);
+    expect(volChurches.json().data).toHaveLength(1);
+    expect(volChurches.json().data[0].id).toBe(churchAId);
+    expect(volChurches.json().data[0].logoUrl).toBe(validLogo);
+
+    // Voluntário recém-aprovado NÃO pode listar/aprovar pedidos nem alterar logo (403)
+    const volCannotList = await app.inject({
+      method: 'GET',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${volToken}` },
+    });
+    expect(volCannotList.statusCode).toBe(403);
+
+    const volCannotLogo = await app.inject({
+      method: 'PATCH',
+      url: `/churches/${churchAId}`,
+      headers: { authorization: `Bearer ${volToken}` },
+      payload: { logoUrl: null },
+    });
+    expect(volCannotLogo.statusCode).toBe(403);
+
+    // Fluxo de cancelamento e recusa com segundo usuário
+    const regVol2 = await app.inject({
+      method: 'POST',
+      url: '/auth/register',
+      payload: {
+        name: 'Visitante Dois',
+        email: 'visitante-dois@teste.org',
+        password: 'Password123!',
+      },
+    });
+    const vol2Token = regVol2.json().accessToken;
+
+    // Solicita e cancela o próprio pedido
+    const req2a = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${vol2Token}` },
+      payload: {},
+    });
+    expect(req2a.statusCode).toBe(201);
+
+    const cancel2 = await app.inject({
+      method: 'DELETE',
+      url: `/churches/${churchAId}/join-requests/me`,
+      headers: { authorization: `Bearer ${vol2Token}` },
+    });
+    expect(cancel2.statusCode).toBe(200);
+
+    // Solicita novamente e o owner recusa
+    const req2b = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests`,
+      headers: { authorization: `Bearer ${vol2Token}` },
+      payload: {},
+    });
+    expect(req2b.statusCode).toBe(201);
+    const req2bId = req2b.json().request.id;
+
+    const rejectRes = await app.inject({
+      method: 'POST',
+      url: `/churches/${churchAId}/join-requests/${req2bId}/reject`,
+      headers: { authorization: `Bearer ${tokenChurchA}` },
+    });
+    expect(rejectRes.statusCode).toBe(200);
+    expect(rejectRes.json().request.status).toBe('rejected');
+
+    // Visitante Dois continua sem igrejas
+    const vol2Churches = await app.inject({
+      method: 'GET',
+      url: '/churches',
+      headers: { authorization: `Bearer ${vol2Token}` },
+    });
+    expect(vol2Churches.json().data).toHaveLength(0);
+  });
 });

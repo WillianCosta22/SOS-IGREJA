@@ -2,6 +2,9 @@ import { z } from 'zod';
 import {
   CHURCH_ROLES,
   DIAGNOSTIC_RESULTS,
+  JOIN_REQUEST_STATUSES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DATA_URL_LENGTH,
   DIAGNOSTIC_SESSION_STATUSES,
   OCCURRENCE_STATUSES,
   OPTION_TONES,
@@ -14,6 +17,32 @@ import {
 
 export const uuidSchema = z.string().uuid();
 
+const DATA_IMAGE_REGEX = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/;
+const HTTPS_URL_REGEX = /^https:\/\/[^\s]{3,2048}$/;
+
+export function isValidImageUrl(value: string): boolean {
+  if (HTTPS_URL_REGEX.test(value)) {
+    return true;
+  }
+  if (value.length > MAX_IMAGE_DATA_URL_LENGTH) {
+    return false;
+  }
+  const match = DATA_IMAGE_REGEX.exec(value);
+  if (!match) return false;
+  const base64Body = match[2] ?? '';
+  const estimatedBytes = Math.ceil((base64Body.length * 3) / 4);
+  return estimatedBytes <= MAX_IMAGE_BYTES;
+}
+
+export const imageUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    isValidImageUrl,
+    'Imagem inválida ou acima do limite de 250 KB. Use PNG, JPEG, WebP ou link HTTPS.',
+  )
+  .nullable();
+
 // --- Auth ---
 export const registerSchema = z.object({
   name: z.string().trim().min(2, 'Informe seu nome (mínimo 2 caracteres).').max(120),
@@ -25,6 +54,8 @@ export const registerSchema = z.object({
   churchName: z.string().trim().min(2).max(160).optional(),
   churchCity: z.string().trim().max(100).optional(),
   churchState: z.string().trim().max(2).optional(),
+  churchLogoUrl: imageUrlSchema.optional(),
+  avatarUrl: imageUrlSchema.optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
@@ -47,8 +78,17 @@ export const resetPasswordSchema = z.object({
   newPassword: z.string().min(8, 'A nova senha deve ter pelo menos 8 caracteres.').max(128),
 });
 
-export const updateProfileSchema = z.object({
-  name: z.string().trim().min(2).max(120),
+export const updateProfileSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    avatarUrl: imageUrlSchema.optional(),
+  })
+  .refine((data) => data.name !== undefined || data.avatarUrl !== undefined, {
+    message: 'Informe ao menos um campo para atualizar.',
+  });
+
+export const updateAvatarSchema = z.object({
+  avatarUrl: imageUrlSchema,
 });
 
 // --- Churches & Memberships ---
@@ -56,6 +96,7 @@ export const createChurchSchema = z.object({
   name: z.string().trim().min(2, 'Informe o nome da igreja.').max(160),
   city: z.string().trim().max(100).optional().nullable(),
   state: z.string().trim().max(2).optional().nullable(),
+  logoUrl: imageUrlSchema.optional(),
 });
 export type CreateChurchInput = z.infer<typeof createChurchSchema>;
 
@@ -69,6 +110,18 @@ export const addChurchMemberSchema = z.object({
 export const updateChurchMemberSchema = z.object({
   role: z.enum(CHURCH_ROLES).optional(),
   isActive: z.boolean().optional(),
+});
+
+export const churchSearchQuerySchema = z.object({
+  q: z.string().trim().max(100).optional().default(''),
+});
+
+export const createJoinRequestSchema = z.object({
+  message: z.string().trim().max(300).optional().nullable(),
+});
+
+export const listJoinRequestsQuerySchema = z.object({
+  status: z.enum([...JOIN_REQUEST_STATUSES, 'all']).optional(),
 });
 
 // --- Catalog ---

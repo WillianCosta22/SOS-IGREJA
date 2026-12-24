@@ -1,7 +1,10 @@
+import { CHURCH_ROLE_LABELS, type ChurchRole } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   Bell,
+  Building2,
+  Check,
   CloudUpload,
   HardDrive,
   LogIn,
@@ -11,9 +14,12 @@ import {
   Shield,
   ShieldCheck,
   User,
+  UserCheck,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ImageUploadField } from '../components/ImageUploadField';
 import { ConnectivityBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
@@ -21,11 +27,47 @@ import { apiRequest, getStoredTokens, setStoredTokens } from '../services/api';
 import { resolveConflictLocal } from '../services/sync';
 import { formatDateTimeBr } from '../utils/format';
 
+interface MeResponse {
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    avatarUrl: string | null;
+    isPlatformAdmin: boolean;
+  };
+  churches: Array<{
+    id: string;
+    name: string;
+    city: string | null;
+    state: string | null;
+    logoUrl: string | null;
+    role: string;
+  }>;
+}
+
+interface PendingJoinRequest {
+  id: string;
+  churchId: string;
+  userId: string;
+  status: string;
+  message: string | null;
+  createdAt: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    avatarUrl: string | null;
+  };
+}
+
+const LEADER_ROLES = new Set(['owner', 'admin', 'leader']);
+
 export function ProfilePage() {
   const {
     profile,
     updateProfile,
     indicator,
+    isOnline,
     pendingSyncCount,
     unresolvedConflictsCount,
     isSyncing,
@@ -39,7 +81,12 @@ export function ProfilePage() {
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [churchName, setChurchName] = useState(profile.churchName);
   const [savedFeedback, setSavedFeedback] = useState('');
+  const [logoFeedback, setLogoFeedback] = useState('');
   const [syncMessage, setSyncMessage] = useState('');
+  const [joinRequests, setJoinRequests] = useState<PendingJoinRequest[]>([]);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [requestActionId, setRequestActionId] = useState<string | null>(null);
+  const [requestFeedback, setRequestFeedback] = useState('');
 
   const conflicts = useLiveQuery(
     () => db.syncConflicts.filter((c) => !c.resolved).toArray(),
@@ -52,7 +99,114 @@ export function ProfilePage() {
     setChurchName(profile.churchName);
   }, [profile.displayName, profile.churchName]);
 
-  const initial = (profile.displayName || profile.userEmail || 'S').charAt(0).toUpperCase();
+  const canManageChurch =
+    profile.mode === 'authenticated' &&
+    Boolean(profile.activeChurchId) &&
+    (LEADER_ROLES.has(profile.activeChurchRole ?? '') || profile.isPlatformAdmin);
+
+  const loadPendingRequests = useCallback(async () => {
+    if (!canManageChurch || !profile.activeChurchId || !isOnline) {
+      setJoinRequests([]);
+      return;
+    }
+    setLoadingRequests(true);
+    try {
+      const res = await apiRequest<{ data: PendingJoinRequest[] }>(
+        `/churches/${profile.activeChurchId}/join-requests?status=pending`,
+      );
+      setJoinRequests(res.data);
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setLoadingRequests(false);
+    }
+  }, [canManageChurch, profile.activeChurchId, isOnline]);
+
+  // Keep user avatar, active church logo, and role fresh when online
+  useEffect(() => {
+    if (profile.mode !== 'authenticated' || !isOnline) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const me = await apiRequest<MeResponse>('/users/me');
+        if (cancelled) return;
+        const activeChurch =
+          me.churches.find((c) => c.id === profile.activeChurchId) ??
+          (!profile.activeChurchId && me.churches.length > 0 ? me.churches[0] : null);
+
+        await updateProfile({
+          displayName: me.user.name,
+          userEmail: me.user.email,
+          avatarUrl: me.user.avatarUrl ?? null,
+          isPlatformAdmin: me.user.isPlatformAdmin,
+          ...(activeChurch
+            ? {
+                activeChurchId: activeChurch.id,
+                churchName: activeChurch.name,
+                activeChurchRole: activeChurch.role,
+                activeChurchLogoUrl: activeChurch.logoUrl ?? null,
+              }
+            : {}),
+        });
+      } catch {
+        // Offline / token refresh handled by apiRequest
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.mode, profile.activeChurchId, isOnline, updateProfile]);
+
+  useEffect(() => {
+    void loadPendingRequests();
+  }, [loadPendingRequests]);
+
+  async function handleAvatarChange(nextAvatar: string | null) {
+    if (profile.mode === 'authenticated') {
+      const res = await apiRequest<{ user: { avatarUrl: string | null } }>('/users/me/avatar', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatarUrl: nextAvatar }),
+      });
+      await updateProfile({ avatarUrl: res.user.avatarUrl ?? null });
+    } else {
+      await updateProfile({ avatarUrl: nextAvatar });
+    }
+    setSavedFeedback(nextAvatar ? 'Foto de perfil atualizada.' : 'Foto de perfil removida.');
+    setTimeout(() => setSavedFeedback(''), 3000);
+  }
+
+  async function handleChurchLogoChange(nextLogo: string | null) {
+    if (!profile.activeChurchId) return;
+    const res = await apiRequest<{ logoUrl: string | null }>(`/churches/${profile.activeChurchId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ logoUrl: nextLogo }),
+    });
+    await updateProfile({ activeChurchLogoUrl: res.logoUrl ?? null });
+    setLogoFeedback(nextLogo ? 'Logo da igreja atualizada.' : 'Logo da igreja removida.');
+    setTimeout(() => setLogoFeedback(''), 3000);
+  }
+
+  async function handleReviewRequest(requestId: string, decision: 'approve' | 'reject') {
+    if (!profile.activeChurchId) return;
+    setRequestActionId(requestId);
+    setRequestFeedback('');
+    try {
+      await apiRequest(`/churches/${profile.activeChurchId}/join-requests/${requestId}/${decision}`, {
+        method: 'POST',
+      });
+      setJoinRequests((prev) => prev.filter((r) => r.id !== requestId));
+      setRequestFeedback(
+        decision === 'approve'
+          ? 'Solicitação aprovada! O usuário agora faz parte da igreja.'
+          : 'Solicitação recusada.',
+      );
+      setTimeout(() => setRequestFeedback(''), 4000);
+    } catch (err) {
+      setRequestFeedback(err instanceof Error ? err.message : 'Erro ao processar solicitação.');
+    } finally {
+      setRequestActionId(null);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -110,34 +264,45 @@ export function ProfilePage() {
       mode: 'simplified',
       activeChurchId: null,
       activeChurchRole: null,
+      activeChurchLogoUrl: null,
+      avatarUrl: null,
       userId: null,
       userEmail: null,
       isPlatformAdmin: false,
     });
   }
 
+  const roleLabel =
+    profile.activeChurchRole && profile.activeChurchRole in CHURCH_ROLE_LABELS
+      ? CHURCH_ROLE_LABELS[profile.activeChurchRole as ChurchRole]
+      : profile.activeChurchRole ?? 'sem grupo';
+
   return (
     <div className="min-h-dvh bg-[#F7F9FC]">
       <header className="px-4 pt-6 pb-4 lg:px-8 bg-white border-b border-slate-200">
         <div className="max-w-3xl mx-auto">
           <h1 className="text-xl lg:text-2xl font-bold text-[#0F172A]">Perfil</h1>
-          <p className="text-sm text-slate-500 mt-0.5">Suas informações e preferências</p>
+          <p className="text-sm text-slate-500 mt-0.5">Suas informações, foto, grupo e preferências</p>
         </div>
       </header>
 
       <div className="px-4 py-5 lg:px-8 max-w-3xl mx-auto space-y-5">
-        {/* Identity Card — matching prototype screen 10 */}
+        {/* Identity Card */}
         <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-5">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-[#EAF2FC] text-[#102A4C] font-bold text-2xl flex items-center justify-center shrink-0">
-              {initial}
-            </div>
+          <div className="space-y-3">
+            <ImageUploadField
+              variant="avatar"
+              value={profile.avatarUrl}
+              fallbackText={profile.displayName || profile.userEmail || 'S'}
+              onChange={handleAvatarChange}
+              helperText="Foto comprimida automaticamente (até 256×256px)."
+            />
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-[#0F172A] truncate">
                 {profile.displayName || 'Voluntário'}
               </h2>
               <p className="text-sm text-slate-500 truncate">
-                {profile.churchName || 'Igreja não informada'}
+                {profile.churchName || 'Nenhuma igreja vinculada'}
               </p>
               {profile.userEmail && (
                 <p className="text-xs text-slate-400 truncate">{profile.userEmail}</p>
@@ -149,7 +314,7 @@ export function ProfilePage() {
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#0A58CA] text-white">
               <User className="w-3.5 h-3.5" />
               {profile.mode === 'authenticated'
-                ? `Conta autenticada (${profile.activeChurchRole ?? 'membro'})`
+                ? `Conta autenticada (${roleLabel})`
                 : 'Acesso simplificado'}
             </span>
             <ConnectivityBadge indicator={indicator} pendingCount={pendingSyncCount} />
@@ -169,19 +334,20 @@ export function ProfilePage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="profileChurch" className="block text-sm font-semibold text-[#0F172A]">
-                Igreja associada
-              </label>
-              <input
-                id="profileChurch"
-                type="text"
-                disabled={profile.mode === 'authenticated'}
-                value={churchName}
-                onChange={(e) => setChurchName(e.target.value)}
-                className="w-full h-12 px-4 rounded-xl bg-white disabled:bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
-              />
-            </div>
+            {profile.mode !== 'authenticated' && (
+              <div className="space-y-1.5">
+                <label htmlFor="profileChurch" className="block text-sm font-semibold text-[#0F172A]">
+                  Igreja associada
+                </label>
+                <input
+                  id="profileChurch"
+                  type="text"
+                  value={churchName}
+                  onChange={(e) => setChurchName(e.target.value)}
+                  className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
+                />
+              </div>
+            )}
 
             {savedFeedback && (
               <p className="text-xs font-semibold text-[#137333]">{savedFeedback}</p>
@@ -211,7 +377,7 @@ export function ProfilePage() {
                   onClick={() => navigate('/conta')}
                   className="flex-1 h-11 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm cursor-pointer"
                 >
-                  Trocar igreja / Migrar dados locais
+                  {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
                 </button>
                 <button
                   type="button"
@@ -225,6 +391,190 @@ export function ProfilePage() {
             )}
           </form>
         </section>
+
+        {/* Active Church Card (logo + name + logo editor for root/leader) */}
+        {profile.mode === 'authenticated' && (
+          <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-[#0A58CA]" />
+                <h2 className="font-bold text-base text-[#0F172A]">Grupo / Igreja atual</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/conta')}
+                className="text-xs font-semibold text-[#0A58CA] hover:underline cursor-pointer"
+              >
+                Gerenciar grupos
+              </button>
+            </div>
+
+            {profile.activeChurchId ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-14 h-14 rounded-2xl bg-[#EAF2FC] border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                    {profile.activeChurchLogoUrl ? (
+                      <img
+                        src={profile.activeChurchLogoUrl}
+                        alt={profile.churchName || 'Logo da igreja'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Building2 className="w-6 h-6 text-[#102A4C]" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-base font-bold text-[#0F172A] truncate">
+                      {profile.churchName}
+                    </div>
+                    <div className="text-xs text-slate-500">Seu papel: {roleLabel}</div>
+                  </div>
+                </div>
+
+                {canManageChurch && (
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <ImageUploadField
+                      variant="logo"
+                      compact
+                      label="Logo da igreja"
+                      value={profile.activeChurchLogoUrl}
+                      fallbackText={profile.churchName}
+                      onChange={handleChurchLogoChange}
+                      disabled={!isOnline}
+                      helperText="Esta logo aparece na listagem e busca de igrejas da plataforma."
+                    />
+                    {logoFeedback && (
+                      <p className="text-xs font-semibold text-[#137333]">{logoFeedback}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#F7F9FC] border border-slate-200 p-4 space-y-3">
+                <p className="text-sm text-slate-600">
+                  Você ainda não faz parte de um grupo de igreja. Pesquise sua igreja para pedir
+                  entrada ou crie um novo grupo como responsável.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/conta')}
+                  className="h-10 px-4 rounded-xl bg-[#102A4C] hover:bg-[#1a3d6e] text-white font-semibold text-xs cursor-pointer"
+                >
+                  Buscar ou criar igreja
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Pending Join Requests Approval Section (Root / Leader / Admin) */}
+        {canManageChurch && (
+          <section
+            id="solicitacoes"
+            className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-[#0A58CA]" />
+                <h2 className="font-bold text-base text-[#0F172A]">Solicitações de entrada</h2>
+                {joinRequests.length > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-[#0A58CA] text-white text-xs font-bold">
+                    {joinRequests.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={loadingRequests || !isOnline}
+                onClick={() => void loadPendingRequests()}
+                className="text-xs font-semibold text-[#0A58CA] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingRequests ? 'animate-spin' : ''}`} />
+                Atualizar
+              </button>
+            </div>
+
+            {requestFeedback && (
+              <p className="text-xs font-semibold text-[#102A4C] bg-[#EAF2FC] rounded-xl p-3">
+                {requestFeedback}
+              </p>
+            )}
+
+            {!isOnline ? (
+              <p className="text-xs text-slate-500">
+                Conecte-se à internet para visualizar e aprovar solicitações de entrada.
+              </p>
+            ) : joinRequests.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                Nenhuma solicitação pendente no momento.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {joinRequests.map((req) => {
+                  const busy = requestActionId === req.id;
+                  const reqInitial = (req.user.name || req.user.email || 'U')
+                    .charAt(0)
+                    .toUpperCase();
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full bg-[#EAF2FC] text-[#102A4C] font-bold text-base flex items-center justify-center overflow-hidden shrink-0">
+                          {req.user.avatarUrl ? (
+                            <img
+                              src={req.user.avatarUrl}
+                              alt={req.user.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            reqInitial
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#0F172A] truncate">
+                            {req.user.name}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">{req.user.email}</div>
+                          {req.message && (
+                            <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                              "{req.message}"
+                            </p>
+                          )}
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Solicitado em {formatDateTimeBr(req.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewRequest(req.id, 'approve')}
+                          className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl bg-[#137333] hover:bg-[#0f5c28] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Aprovar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewRequest(req.id, 'reject')}
+                          className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Recusar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Sync Status Card */}
         <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
@@ -303,7 +653,7 @@ export function ProfilePage() {
           </section>
         )}
 
-        {/* Interface Preferences — matching prototype screen 10 */}
+        {/* Interface Preferences */}
         <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
           <h2 className="font-bold text-base text-[#0F172A]">Preferências de interface</h2>
 
@@ -377,7 +727,7 @@ export function ProfilePage() {
           </section>
         )}
 
-        {/* Admin link (only shown to authorized admins) */}
+        {/* Admin link */}
         {profile.isPlatformAdmin && (
           <button
             type="button"

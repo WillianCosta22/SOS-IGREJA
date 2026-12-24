@@ -2,22 +2,52 @@ import { computeDiagnosticProgress } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowRight,
+  Building2,
   ChevronRight,
   ClipboardPlus,
   ListChecks,
   User,
+  UserCheck,
   WifiOff,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { apiRequest } from '../services/api';
 import { DynamicIcon } from '../components/Icons';
 import { ConnectivityBadge, OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
 import { formatRelativeTime } from '../utils/format';
 
+const LEADER_ROLES = new Set(['owner', 'admin', 'leader']);
+
 export function HomePage() {
   const { profile, indicator, isOnline, pendingSyncCount, triggerSync } = useApp();
   const navigate = useNavigate();
+  const [pendingJoinCount, setPendingJoinCount] = useState(0);
+
+  const canReviewJoinRequests =
+    profile.mode === 'authenticated' &&
+    Boolean(profile.activeChurchId) &&
+    (LEADER_ROLES.has(profile.activeChurchRole ?? '') || profile.isPlatformAdmin);
+
+  useEffect(() => {
+    if (!canReviewJoinRequests || !profile.activeChurchId || !isOnline) {
+      setPendingJoinCount(0);
+      return;
+    }
+    let cancelled = false;
+    apiRequest<{ data: Array<{ id: string }> }>(
+      `/churches/${profile.activeChurchId}/join-requests?status=pending`,
+    )
+      .then((res) => {
+        if (!cancelled) setPendingJoinCount(res.data.length);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [canReviewJoinRequests, profile.activeChurchId, isOnline]);
 
   const sectors = useLiveQuery(() => db.sectors.orderBy('sortOrder').toArray(), [], []);
   const problems = useLiveQuery(() => db.problems.toArray(), [], []);
@@ -74,7 +104,16 @@ export function HomePage() {
             Bem-vindo, {greetingName}
           </h1>
           {profile.churchName && (
-            <p className="text-sm text-slate-500 truncate">{profile.churchName}</p>
+            <div className="flex items-center gap-2 pt-0.5">
+              {profile.activeChurchLogoUrl && (
+                <img
+                  src={profile.activeChurchLogoUrl}
+                  alt={profile.churchName}
+                  className="w-5 h-5 rounded-md object-cover border border-slate-200 shrink-0"
+                />
+              )}
+              <p className="text-sm text-slate-500 truncate">{profile.churchName}</p>
+            </div>
           )}
           <div className="pt-2">
             <ConnectivityBadge
@@ -88,11 +127,69 @@ export function HomePage() {
           type="button"
           aria-label="Abrir perfil"
           onClick={() => navigate('/perfil')}
-          className="w-11 h-11 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-[#102A4C] hover:bg-slate-50 shrink-0 cursor-pointer shadow-xs"
+          className="w-11 h-11 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-[#102A4C] hover:bg-slate-50 shrink-0 cursor-pointer shadow-xs overflow-hidden"
         >
-          <User className="w-5 h-5" />
+          {profile.avatarUrl ? (
+            <img
+              src={profile.avatarUrl}
+              alt={greetingName}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <User className="w-5 h-5" />
+          )}
         </button>
       </div>
+
+      {/* Pending Join Requests Banner for Church Root/Leader */}
+      {pendingJoinCount > 0 && (
+        <button
+          type="button"
+          onClick={() => navigate('/perfil#solicitacoes')}
+          className="w-full text-left rounded-2xl bg-[#EAF2FC] border border-[#BFDBFE] p-4 flex items-center justify-between gap-3 hover:bg-[#dfeafa] transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#0A58CA] text-white flex items-center justify-center shrink-0">
+              <UserCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#102A4C]">
+                {pendingJoinCount === 1
+                  ? '1 solicitação de entrada pendente'
+                  : `${pendingJoinCount} solicitações de entrada pendentes`}
+              </div>
+              <p className="text-xs text-slate-600 truncate">
+                Toque para aprovar ou recusar novos membros da igreja.
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-[#0A58CA] shrink-0" />
+        </button>
+      )}
+
+      {/* Prompt to join or create a church when authenticated without group */}
+      {profile.mode === 'authenticated' && !profile.activeChurchId && (
+        <button
+          type="button"
+          onClick={() => navigate('/conta')}
+          className="w-full text-left rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3 hover:border-[#0A58CA]/40 transition cursor-pointer shadow-xs"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#EAF2FC] text-[#102A4C] flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#0F172A]">
+                Entre ou crie o grupo da sua igreja
+              </div>
+              <p className="text-xs text-slate-500">
+                Pesquise sua igreja para pedir aprovação ou crie um novo grupo.
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
+        </button>
+      )}
 
       {/* Offline alert banner — matching prototype screen 4 */}
       {!isOnline && (
