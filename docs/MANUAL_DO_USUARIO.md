@@ -5,7 +5,7 @@
 | Item | Informação |
 | --- | --- |
 | **Produto** | SOS Igreja — PWA de apoio técnico para voluntários e equipes de igrejas |
-| **Versão do manual** | 1.0 (baseline) |
+| **Versão do manual** | 1.1 |
 | **Estado do código de referência** | commit \`c4264e0\` — *feat: add curated knowledge base with 46 confirmed community solutions (offline, API and AI prompts)* |
 | **Data de referência** | 26/12/2026 |
 | **Aplicativo em produção** | <https://sos-igreja-web.onrender.com> |
@@ -172,7 +172,7 @@ Na tela **Perfil** você pode:
 - Alterar a **foto de perfil** (comprimida automaticamente no navegador para até 256×256 px, em WebP/JPEG; arquivos de entrada de até 10 MB; imagem final de até 250 KB) ou removê-la;
 - Alterar o **nome ou apelido** e tocar em **Salvar alterações**;
 - Usar **Trocar ou buscar igreja** (ou **Buscar ou criar igreja**, se ainda não tiver grupo) e **Sair** — botões com o mesmo formato, altura e alinhamento;
-- Ajustar preferências: **Avisos durante o culto** e **Animações reduzidas**;
+- Ajustar preferências: **Avisos durante o culto** e **Animações reduzidas** (desativa animações contínuas, como o gradiente do card principal e as transições da roleta de setores, em conjunto com `prefers-reduced-motion`);
 - Ver o estado do **Armazenamento offline** (IndexedDB / armazenamento persistente).
 
 ### 2.2 Grupos de igreja e administração
@@ -277,7 +277,7 @@ O catálogo inicial tem **6 setores**:
 | Iluminação | \`iluminacao\` | Ambiente | Refletores LED, mesa DMX, cabos e cenas. |
 | Redes e internet | \`redes-e-internet\` | Redes | Roteador, Wi-Fi, switch e cabos de rede. |
 
-A tela **Setores** permite buscar (ex.: "microfone, câmera, projetor") e filtrar por categoria (Áudio, Vídeo, Redes, Ambiente).
+A tela **Setores** permite buscar (ex.: "microfone, câmera, projetor") e filtrar por categoria (Áudio, Vídeo, Redes, Ambiente). No **desktop**, os setores são exibidos em grade editorial (2×3) com contagem de ocorrências e alerta de itens em aberto; no **celular**, a navegação padrão utiliza uma **roleta vertical interativa** (com deslize por toque, botões *Anterior/Próximo* e teclado) que alterna automaticamente para lista direta quando o usuário digita uma busca.
 
 #### 2.4.2 Problemas frequentes (13)
 
@@ -752,6 +752,7 @@ Estas observações registram com precisão o comportamento atual e evitam inter
 | 24/12/2026 | — | \`f4be5c7\` | Catálogo de equipamentos, correção de identificação de microfone e cancelamento de ocorrências. | 2.5.2, 2.6.4 |
 | 26/12/2026 | — | \`08f4a0f\` | Trava de diagnóstico em ocorrência resolvida, reescrita automática por IA, "Outro problema" com IA, força de senha e limite/transferência de 3 admins. | 2.1.2, 2.2.5, 2.4.5, 2.6.3, 2.6.6 |
 | 26/12/2026 | **1.0** | \`c4264e0\` | Base de conhecimento curada com 46 soluções confirmadas (offline, API e prompts da IA). **Criação deste manual** com baseline completo: visão geral, público-alvo, guia de uso, 47 RNs, 67 RFs e 19 RNFs. | Todas |
+| 26/12/2026 | **1.1** | *(neste commit)* | Redesign visual completo **Editorial Tech Support** (Google Stitch) em todo o app: paleta `#FAF8FD`/`#001840`, fontes Red Hat Display + Commissioner + Red Hat Mono, sidebar desktop e barra inferior mobile, hero com gradiente animado, roleta vertical de setores no mobile, layouts em 2 colunas no desktop (Início, Histórico e Perfil) e harmonização de todas as telas secundárias preservando 100% das funcionalidades. | 2.1, 2.4.1, 5, 8 |
 | | | | *(próxima alteração — preencher)* | |
 
 ---

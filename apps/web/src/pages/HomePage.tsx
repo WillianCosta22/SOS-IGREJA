@@ -1,5 +1,8 @@
-import { occurrenceDisplayTitle, occurrenceEquipmentName } from '@sos-igreja/shared';
-import { computeDiagnosticProgress } from '@sos-igreja/shared';
+import {
+  computeDiagnosticProgress,
+  occurrenceDisplayTitle,
+  occurrenceEquipmentName,
+} from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowRight,
@@ -13,11 +16,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiRequest } from '../services/api';
 import { DynamicIcon } from '../components/Icons';
 import { ConnectivityBadge, OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db, filterRecordsForActiveScope } from '../db/local-db';
+import { apiRequest } from '../services/api';
 import { formatRelativeTime } from '../utils/format';
 
 const LEADER_ROLES = new Set(['owner', 'admin', 'leader']);
@@ -53,7 +56,6 @@ export function HomePage() {
   const sectors = useLiveQuery(() => db.sectors.orderBy('sortOrder').toArray(), [], []);
   const problems = useLiveQuery(() => db.problems.toArray(), [], []);
   const procedures = useLiveQuery(() => db.procedures.toArray(), [], []);
-  // Somente registros da igreja ativa do usuário autenticado (sem igreja aprovada => vazio)
   const allOccurrences = useLiveQuery(
     () => db.occurrences.filter((o) => !o.deletedAt).reverse().sortBy('occurredAt'),
     [],
@@ -78,7 +80,8 @@ export function HomePage() {
   );
   const allAnswers = useLiveQuery(() => db.diagnosticAnswers.toArray(), [], []);
 
-  const greetingName = profile.displayName.trim() || profile.userEmail?.split('@')[0] || 'voluntário';
+  const greetingName =
+    profile.displayName.trim() || profile.userEmail?.split('@')[0] || 'voluntário';
   const latestInterrupted = [...interruptedSessions].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   )[0];
@@ -113,39 +116,46 @@ export function HomePage() {
     .slice(0, 4);
 
   return (
-    <div className="px-4 pt-6 pb-4 lg:px-8 lg:pt-8 space-y-6">
+    <div className="px-5 pt-6 pb-4 lg:px-10 lg:pt-9 space-y-8">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <p className="text-sm text-slate-500">Olá, tudo bem?</p>
-          <h1 className="text-2xl lg:text-3xl font-bold text-[#0F172A] tracking-tight truncate">
-            Bem-vindo, {greetingName}
-          </h1>
-          {profile.churchName && (
-            <div className="flex items-center gap-2 pt-0.5">
-              {profile.activeChurchLogoUrl && (
-                <img
-                  src={profile.activeChurchLogoUrl}
-                  alt={profile.churchName}
-                  className="w-5 h-5 rounded-md object-cover border border-slate-200 shrink-0"
-                />
-              )}
-              <p className="text-sm text-slate-500 truncate">{profile.churchName}</p>
+      <header className="flex items-start justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            {profile.churchName && (
+              <div className="flex items-center gap-2 min-w-0">
+                {profile.activeChurchLogoUrl && (
+                  <img
+                    src={profile.activeChurchLogoUrl}
+                    alt={profile.churchName}
+                    className="w-5 h-5 rounded-[6px] object-cover border border-[#E1E2EC] shrink-0"
+                  />
+                )}
+                <span className="text-xs sm:text-sm text-[#44464F] font-medium truncate">
+                  {profile.churchName}
+                  <span className="hidden lg:inline"> • Equipe Técnica</span>
+                </span>
+              </div>
+            )}
+            <div className="lg:hidden">
+              <ConnectivityBadge
+                indicator={indicator}
+                pendingCount={pendingSyncCount}
+                onClick={() => void triggerSync(true)}
+              />
             </div>
-          )}
-          <div className="pt-2">
-            <ConnectivityBadge
-              indicator={indicator}
-              pendingCount={pendingSyncCount}
-              onClick={() => void triggerSync(true)}
-            />
           </div>
+
+          <h1 className="font-display text-[26px] lg:text-[34px] font-bold text-[#1B1B1F] tracking-[-0.02em] leading-tight truncate">
+            <span className="lg:hidden">Olá, {greetingName}</span>
+            <span className="hidden lg:inline">Bem-vindo, {greetingName}</span>
+          </h1>
         </div>
+
         <button
           type="button"
           aria-label="Abrir perfil"
           onClick={() => navigate('/perfil')}
-          className="w-11 h-11 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-[#102A4C] hover:bg-slate-50 shrink-0 cursor-pointer shadow-xs overflow-hidden"
+          className="w-10 h-10 rounded-[10px] bg-white border border-[#E1E2EC] flex items-center justify-center text-[#1B1B1F] hover:bg-[#F5F3F7] shrink-0 cursor-pointer transition-colors overflow-hidden"
         >
           {profile.avatarUrl ? (
             <img
@@ -157,132 +167,200 @@ export function HomePage() {
             <User className="w-5 h-5" />
           )}
         </button>
-      </div>
+      </header>
 
-      {/* Pending Join Requests Banner for Church Root/Leader */}
-      {pendingJoinCount > 0 && (
-        <button
-          type="button"
-          onClick={() => navigate('/perfil#solicitacoes')}
-          className="w-full text-left rounded-2xl bg-[#EAF2FC] border border-[#BFDBFE] p-4 flex items-center justify-between gap-3 hover:bg-[#dfeafa] transition cursor-pointer"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#0A58CA] text-white flex items-center justify-center shrink-0">
-              <UserCheck className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[#102A4C]">
-                {pendingJoinCount === 1
-                  ? '1 solicitação de entrada pendente'
-                  : `${pendingJoinCount} solicitações de entrada pendentes`}
-              </div>
-              <p className="text-xs text-slate-600 truncate">
-                Toque para aprovar ou recusar novos membros da igreja.
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-5 h-5 text-[#0A58CA] shrink-0" />
-        </button>
-      )}
-
-      {/* Prompt to join or create a church when authenticated without group */}
-      {profile.mode === 'authenticated' && !profile.activeChurchId && (
-        <button
-          type="button"
-          onClick={() => navigate('/conta')}
-          className="w-full text-left rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3 hover:border-[#0A58CA]/40 transition cursor-pointer shadow-xs"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#EAF2FC] text-[#102A4C] flex items-center justify-center shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[#0F172A]">
-                Entre ou crie o grupo da sua igreja
-              </div>
-              <p className="text-xs text-slate-500">
-                Pesquise sua igreja para pedir aprovação ou crie um novo grupo.
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
-        </button>
-      )}
-
-      {/* Offline alert banner — matching prototype screen 4 */}
-      {!isOnline && (
-        <div className="rounded-2xl bg-[#FDF6E7] border border-[#F3DFB5] p-4 flex items-start gap-3">
-          <WifiOff className="w-5 h-5 text-[#B4690E] shrink-0 mt-0.5" />
-          <p className="text-sm text-[#4A2E00] leading-relaxed">
-            <strong className="font-semibold">Modo offline:</strong> você pode consultar orientações,
-            fazer diagnósticos e registrar ocorrências neste dispositivo.
-          </p>
-        </div>
-      )}
-
-      {/* Main grid: desktop splits Hero + Resume nicely */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Hero Action Card */}
-        <section className="lg:col-span-7 hero-gradient rounded-3xl p-6 text-white shadow-md space-y-5">
-          <div className="space-y-2">
-            <h2 className="text-xl lg:text-2xl font-bold">O que está acontecendo?</h2>
-            <p className="text-sm text-blue-100 leading-relaxed">
-              Escolha um setor para encontrar orientações e resolver o problema.
-            </p>
-          </div>
-          <div className="space-y-3">
+      {/* Alerts / Contextual Banners */}
+      {(pendingJoinCount > 0 ||
+        (profile.mode === 'authenticated' && !profile.activeChurchId) ||
+        !isOnline) && (
+        <div className="space-y-3">
+          {pendingJoinCount > 0 && (
             <button
               type="button"
-              onClick={() => navigate('/setores')}
-              className="w-full h-12 rounded-2xl bg-[#EEF3F9] hover:bg-white text-[#102A4C] font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition cursor-pointer"
+              onClick={() => navigate('/perfil#solicitacoes')}
+              className="w-full text-left rounded-[12px] bg-[#EEF2FB] border border-[#C5C6D0] p-4 flex items-center justify-between gap-3 hover:bg-[#E4EBF9] transition-colors cursor-pointer"
             >
-              Encontrar uma solução
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/ocorrencias/nova')}
-              className="w-full h-12 rounded-2xl border border-white/40 hover:bg-white/10 text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <ClipboardPlus className="w-4 h-4" />
-              Registrar uma ocorrência
-            </button>
-          </div>
-        </section>
-
-        {/* Resume interrupted diagnostic */}
-        <section className="lg:col-span-5 space-y-3">
-          <h2 className="text-base font-bold text-[#0F172A]">Continuar de onde parei</h2>
-          {interruptedInfo ? (
-            <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#EAF2FC] text-[#0A58CA] flex items-center justify-center shrink-0">
-                  <ListChecks className="w-5 h-5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-[10px] bg-[#001840] text-white flex items-center justify-center shrink-0">
+                  <UserCheck className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-[#0F172A] truncate">
-                    {interruptedInfo.procedureName}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {interruptedInfo.sectorName} — etapa atual{' '}
-                    {interruptedInfo.progress.currentStepNumber} de{' '}
-                    {interruptedInfo.progress.totalSteps}
+                  <div className="text-sm font-semibold text-[#001840]">
+                    {pendingJoinCount === 1
+                      ? '1 solicitação de entrada pendente'
+                      : `${pendingJoinCount} solicitações de entrada pendentes`}
+                  </div>
+                  <p className="text-xs text-[#44464F] truncate">
+                    Toque para aprovar ou recusar novos membros da igreja.
                   </p>
                 </div>
               </div>
+              <ChevronRight className="w-5 h-5 text-[#001840] shrink-0" />
+            </button>
+          )}
+
+          {profile.mode === 'authenticated' && !profile.activeChurchId && (
+            <button
+              type="button"
+              onClick={() => navigate('/conta')}
+              className="w-full text-left rounded-[12px] bg-white border border-[#E1E2EC] p-4 flex items-center justify-between gap-3 hover:border-[#001840]/40 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-[10px] bg-[#F5F3F7] text-[#001840] flex items-center justify-center shrink-0">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#1B1B1F]">
+                    Entre ou crie o grupo da sua igreja
+                  </div>
+                  <p className="text-xs text-[#44464F]">
+                    Pesquise sua igreja para pedir aprovação ou crie um novo grupo.
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-[#44464F] shrink-0" />
+            </button>
+          )}
+
+          {!isOnline && (
+            <div className="rounded-[12px] bg-[#FEF3C7] border border-[#F3DFB5] p-4 flex items-start gap-3">
+              <WifiOff className="w-5 h-5 text-[#B45309] shrink-0 mt-0.5" />
+              <p className="text-sm text-[#78350F] leading-relaxed">
+                <strong className="font-semibold">Modo offline:</strong> você pode consultar
+                orientações, fazer diagnósticos e registrar ocorrências neste dispositivo.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Editorial Focal Hero Card */}
+      <section className="rounded-[14px] hero-gradient-shift text-white p-6 lg:p-8 space-y-5">
+        <div className="space-y-2 max-w-xl">
+          <h2 className="font-display text-[22px] lg:text-[26px] font-bold tracking-[-0.015em] leading-snug">
+            O que está acontecendo?
+          </h2>
+          <p className="text-sm text-white/85 leading-relaxed">
+            Encontre uma solução guiada por setor ou registre uma ocorrência para a equipe técnica.
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/setores')}
+            className="h-11 px-5 rounded-[10px] bg-white text-[#001840] hover:bg-[#F5F3F7] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <span>Encontrar solução</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/ocorrencias/nova')}
+            className="h-11 px-5 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/30 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ClipboardPlus className="w-4 h-4" />
+            <span>Registrar ocorrência</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Main 2-column Desktop Grid: Recent Problems + Continue Where I Left Off */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        {/* Recent Occurrences */}
+        <section className="lg:col-span-7 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
+              Problemas recentes
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate('/historico')}
+              className="text-xs font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              Ver histórico
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {recentOccurrences.length > 0 ? (
+            <div className="space-y-2.5">
+              {recentOccurrences.map((occ) => {
+                const sector = sectors.find((s) => s.id === occ.sectorId);
+                const problem = problems.find((p) => p.id === occ.problemId);
+                const title = occurrenceDisplayTitle(occ, problem?.title);
+                const equipmentName = occurrenceEquipmentName(occ);
+                return (
+                  <button
+                    key={occ.id}
+                    type="button"
+                    onClick={() => navigate(`/ocorrencias/${occ.id}`)}
+                    className="w-full text-left rounded-[10px] bg-white border border-[#E1E2EC] hover:border-[#001840]/40 p-4 flex items-start justify-between gap-3 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-2">
+                      <div>
+                        <h3 className="font-display font-semibold text-[15px] text-[#1B1B1F] truncate">
+                          {title}
+                        </h3>
+                        <p className="text-xs text-[#44464F] mt-0.5">
+                          {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <OccurrenceStatusBadge status={occ.status} />
+                        {equipmentName && (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F5F3F7] text-[#44464F]">
+                            {equipmentName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#757780] shrink-0 mt-1" />
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-[10px] bg-white border border-dashed border-[#C5C6D0] p-6 text-center space-y-1.5">
+              <p className="text-sm font-semibold text-[#1B1B1F]">Nenhuma ocorrência recente</p>
+              <p className="text-xs text-[#44464F]">
+                Quando um problema for registrado ou diagnosticado, ele aparecerá aqui.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* Continue Where I Left Off */}
+        <section className="lg:col-span-5 space-y-3.5">
+          <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
+            Continuar de onde parei
+          </h2>
+
+          {interruptedInfo ? (
+            <article className="rounded-[10px] bg-white border border-[#E1E2EC] p-5 space-y-4">
+              <div className="space-y-1">
+                <h3 className="font-display font-semibold text-[16px] text-[#1B1B1F] leading-snug">
+                  {interruptedInfo.procedureName}
+                </h3>
+                <p className="text-xs text-[#44464F]">
+                  {interruptedInfo.sectorName
+                    ? `${interruptedInfo.sectorName} • Diagnóstico pausado`
+                    : 'Diagnóstico pausado'}
+                </p>
+              </div>
 
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Diagnóstico interrompido</span>
-                  <span className="font-bold text-[#0F172A]">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[#44464F]">Progresso salvo</span>
+                  <span className="font-mono font-medium text-[#1B1B1F] tabular-nums">
                     Etapa {interruptedInfo.progress.currentStepNumber} de{' '}
                     {interruptedInfo.progress.totalSteps}
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#E9E7EC] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-[#0A58CA] transition-all"
-                    style={{ width: `${interruptedInfo.progress.percent}%` }}
+                    className="h-full rounded-full bg-[#162D59] transition-all"
+                    style={{ width: `${Math.max(8, interruptedInfo.progress.percent)}%` }}
                   />
                 </div>
               </div>
@@ -290,116 +368,63 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate(`/diagnostico/${interruptedInfo.session.id}`)}
-                className="w-full h-11 rounded-xl bg-[#102A4C] hover:bg-[#1a3d6e] text-white font-semibold text-sm transition cursor-pointer"
+                className="w-full h-10 px-4 rounded-[10px] bg-[#F5F3F7] hover:bg-[#EFEDF2] text-[#001840] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                Continuar diagnóstico
+                <ListChecks className="w-4 h-4" />
+                <span>Continuar diagnóstico</span>
               </button>
-            </div>
+            </article>
           ) : (
-            <div className="rounded-2xl bg-white border border-dashed border-slate-300 p-5 text-center space-y-1">
-              <p className="text-sm font-semibold text-slate-700">Nenhum diagnóstico interrompido</p>
-              <p className="text-xs text-slate-500">
-                Quando você pausar uma investigação, poderá retomá-la daqui mesmo sem internet.
+            <div className="rounded-[10px] bg-white border border-dashed border-[#C5C6D0] p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#1B1B1F]">Nenhum diagnóstico pausado</p>
+              <p className="text-xs text-[#44464F] leading-relaxed">
+                Se você precisar sair no meio de um atendimento, o progresso fica salvo aqui para
+                retomar do ponto exato.
               </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Quick access sectors */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-[#0F172A]">Setores principais</h2>
-          <button
-            type="button"
-            onClick={() => navigate('/setores')}
-            className="text-sm font-semibold text-[#0A58CA] hover:underline cursor-pointer"
-          >
-            Ver todos os setores
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {sectors.slice(0, 6).map((sector) => (
+      {/* Quick-Access Main Sectors */}
+      {sectors.length > 0 && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
+              Setores principais
+            </h2>
             <button
-              key={sector.id}
               type="button"
-              onClick={() => navigate(`/setores/${sector.id}`)}
-              className="rounded-2xl bg-white border border-slate-200 p-4 text-left hover:border-[#0A58CA]/50 hover:shadow-sm transition cursor-pointer flex flex-col gap-3"
+              onClick={() => navigate('/setores')}
+              className="text-xs font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <div className="w-11 h-11 rounded-xl bg-[#EAF2FC] text-[#102A4C] flex items-center justify-center">
-                <DynamicIcon name={sector.icon} className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-bold text-sm text-[#0F172A] leading-tight">{sector.name}</div>
-                <div className="text-[11px] text-slate-500 mt-1 line-clamp-2">
-                  {sector.description}
+              Ver todos
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {sectors.map((sector) => (
+              <button
+                key={sector.id}
+                type="button"
+                onClick={() => navigate(`/setores/${sector.id}`)}
+                className="text-left rounded-[10px] bg-white border border-[#E1E2EC] hover:border-[#001840]/40 p-3.5 flex items-center gap-3 transition-colors cursor-pointer group"
+              >
+                <div className="w-9 h-9 rounded-[8px] bg-[#F5F3F7] text-[#001840] flex items-center justify-center shrink-0 group-hover:bg-[#001840] group-hover:text-white transition-colors">
+                  <DynamicIcon name={sector.icon} className="w-[18px] h-[18px]" />
                 </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Recent occurrences */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-[#0F172A]">Problemas recentes</h2>
-          {recentOccurrences.length > 0 && (
-            <button
-              type="button"
-              onClick={() => navigate('/historico')}
-              className="text-sm font-semibold text-[#0A58CA] hover:underline cursor-pointer"
-            >
-              Ver histórico
-            </button>
-          )}
-        </div>
-
-        {recentOccurrences.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {recentOccurrences.map((occ) => {
-              const sector = sectors.find((s) => s.id === occ.sectorId);
-              const prob = problems.find((p) => p.id === occ.problemId);
-              const title = occurrenceDisplayTitle(occ, prob?.title);
-              const equipmentName = occurrenceEquipmentName(occ);
-              return (
-                <button
-                  key={occ.id}
-                  type="button"
-                  onClick={() => navigate(`/ocorrencias/${occ.id}`)}
-                  className="rounded-2xl bg-white border border-slate-200 p-4 text-left hover:border-[#0A58CA]/40 transition cursor-pointer flex items-start justify-between gap-3"
-                >
-                  <div className="space-y-2 min-w-0">
-                    <div>
-                      <h3 className="font-bold text-sm text-[#0F172A] truncate">{title}</h3>
-                      <p className="text-xs text-slate-500">
-                        {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <OccurrenceStatusBadge status={occ.status} />
-                      {equipmentName && (
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EAF2FC] text-[#0A58CA]">
-                          {equipmentName}
-                        </span>
-                      )}
-                    </div>
+                <div className="min-w-0">
+                  <div className="font-display font-semibold text-sm text-[#1B1B1F] truncate">
+                    {sector.name}
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-400 shrink-0 mt-1" />
-                </button>
-              );
-            })}
+                  <div className="text-[11px] text-[#44464F] truncate">{sector.description}</div>
+                </div>
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="rounded-2xl bg-white border border-dashed border-slate-300 p-6 text-center space-y-2">
-            <p className="text-sm font-semibold text-slate-700">Nenhuma ocorrência registrada ainda</p>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Inicie um diagnóstico ou registre uma ocorrência para acompanhar o histórico da sua equipe.
-            </p>
-          </div>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }

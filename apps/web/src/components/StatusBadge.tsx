@@ -14,6 +14,7 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import type React from 'react';
 
 export function OccurrenceStatusBadge({
   status,
@@ -23,33 +24,33 @@ export function OccurrenceStatusBadge({
   className?: string;
 }) {
   const styles: Record<OccurrenceStatus, string> = {
-    em_andamento: 'bg-[#D98A00] text-white',
-    nao_resolvido: 'bg-[#C81E1E] text-white',
-    resolvido: 'bg-[#198754] text-white',
-    em_acompanhamento: 'bg-[#0A58CA] text-white',
-    ajuda_especializada: 'bg-[#475569] text-white',
-    cancelada: 'bg-slate-200 text-slate-700',
+    em_andamento: 'bg-[#FEF3C7] text-[#78350F]',
+    nao_resolvido: 'bg-[#FFDAD6] text-[#93000A]',
+    resolvido: 'bg-[#DCFCE7] text-[#14532D]',
+    em_acompanhamento: 'bg-[#EEF2FB] text-[#001840]',
+    ajuda_especializada: 'bg-[#FFEDE8] text-[#5F1600]',
+    cancelada: 'bg-[#EFEDF2] text-[#44464F]',
   };
 
   const icon = (() => {
     switch (status) {
       case 'resolvido':
-        return <CheckCircle2 className="w-3.5 h-3.5" />;
+        return <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />;
       case 'nao_resolvido':
-        return <XCircle className="w-3.5 h-3.5" />;
+        return <XCircle className="w-3.5 h-3.5 shrink-0" />;
       case 'em_andamento':
       case 'em_acompanhamento':
-        return <Clock className="w-3.5 h-3.5" />;
+        return <Clock className="w-3.5 h-3.5 shrink-0" />;
       case 'ajuda_especializada':
-        return <AlertCircle className="w-3.5 h-3.5" />;
+        return <AlertCircle className="w-3.5 h-3.5 shrink-0" />;
       case 'cancelada':
-        return <Ban className="w-3.5 h-3.5" />;
+        return <Ban className="w-3.5 h-3.5 shrink-0" />;
     }
   })();
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${styles[status]} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${styles[status]} ${className}`}
     >
       {icon}
       {OCCURRENCE_STATUS_LABELS[status]}
@@ -69,33 +70,36 @@ export function ConnectivityBadge({
   const config: Record<NetworkSyncIndicator, { label: string; style: string; icon: React.ReactNode }> = {
     conectado: {
       label: 'Conectado',
-      style: 'bg-[#E6F4EA] text-[#137333] border-[#CEEAD6]',
-      icon: <Wifi className="w-3.5 h-3.5" />,
+      style: 'bg-[#DCFCE7] text-[#14532D]',
+      icon: <Wifi className="w-3.5 h-3.5 shrink-0" />,
     },
     sincronizado: {
       label: 'Sincronizado',
-      style: 'bg-[#E6F4EA] text-[#137333] border-[#CEEAD6]',
-      icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+      style: 'bg-[#DCFCE7] text-[#14532D]',
+      icon: <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />,
     },
     offline: {
       label: 'Disponível offline',
-      style: 'bg-[#FDF6E7] text-[#9A5B00] border-[#F3DFB5]',
-      icon: <WifiOff className="w-3.5 h-3.5" />,
+      style: 'bg-[#FEF3C7] text-[#78350F]',
+      icon: <WifiOff className="w-3.5 h-3.5 shrink-0" />,
     },
     pendente: {
-      label: pendingCount > 0 ? `${pendingCount} alteraç${pendingCount === 1 ? 'ão pendente' : 'ões pendentes'}` : 'Alterações pendentes',
-      style: 'bg-[#EAF2FC] text-[#0A58CA] border-[#BFDBFE]',
-      icon: <CloudUpload className="w-3.5 h-3.5" />,
+      label:
+        pendingCount > 0
+          ? `${pendingCount} alteraç${pendingCount === 1 ? 'ão pendente' : 'ões pendentes'}`
+          : 'Alterações pendentes',
+      style: 'bg-[#EEF2FB] text-[#001840]',
+      icon: <CloudUpload className="w-3.5 h-3.5 shrink-0" />,
     },
     sincronizando: {
       label: 'Sincronizando',
-      style: 'bg-[#EAF2FC] text-[#0A58CA] border-[#BFDBFE]',
-      icon: <RefreshCw className="w-3.5 h-3.5 animate-spin" />,
+      style: 'bg-[#EEF2FB] text-[#001840]',
+      icon: <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />,
     },
     falha: {
       label: 'Falha ao sincronizar',
-      style: 'bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]',
-      icon: <AlertCircle className="w-3.5 h-3.5" />,
+      style: 'bg-[#FFDAD6] text-[#93000A]',
+      icon: <AlertCircle className="w-3.5 h-3.5 shrink-0" />,
     },
   };
 
@@ -105,10 +109,11 @@ export function ConnectivityBadge({
     <Comp
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${current.style} ${onClick ? 'cursor-pointer hover:opacity-90' : ''}`}
+      role="status"
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-opacity ${current.style} ${onClick ? 'cursor-pointer hover:opacity-85' : ''}`}
     >
       {current.icon}
-      {current.label}
+      <span>{current.label}</span>
     </Comp>
   );
 }

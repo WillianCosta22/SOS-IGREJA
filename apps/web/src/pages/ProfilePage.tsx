@@ -358,17 +358,21 @@ export function ProfilePage() {
       : profile.activeChurchRole ?? 'sem grupo';
 
   return (
-    <div className="min-h-dvh bg-[#F7F9FC]">
-      <header className="px-4 pt-6 pb-4 lg:px-8 bg-white border-b border-slate-200">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-xl lg:text-2xl font-bold text-[#0F172A]">Perfil</h1>
-          <p className="text-sm text-slate-500 mt-0.5">Suas informações, foto, grupo e preferências</p>
-        </div>
+    <div className="px-5 pt-6 pb-4 lg:px-10 lg:pt-9 space-y-6">
+      {/* Header */}
+      <header className="space-y-1">
+        <h1 className="font-display text-[26px] lg:text-[32px] font-bold text-[#1B1B1F] tracking-[-0.02em]">
+          Perfil
+        </h1>
+        <p className="text-sm text-[#44464F]">
+          Suas informações, foto, grupo da igreja, equipe e preferências
+        </p>
       </header>
 
-      <div className="px-4 py-5 lg:px-8 max-w-3xl mx-auto space-y-5">
-        {/* Identity Card */}
-        <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-5">
+      {/* Editorial 2-column Desktop / Stacked Mobile Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Identity Card */}
+        <section className="lg:col-span-5 rounded-[14px] bg-white border border-[#E1E2EC] p-5 lg:p-6 space-y-5">
           <div className="space-y-3">
             <ImageUploadField
               variant="avatar"
@@ -378,20 +382,20 @@ export function ProfilePage() {
               helperText="Foto comprimida automaticamente (até 256×256px)."
             />
             <div className="min-w-0">
-              <h2 className="text-lg font-bold text-[#0F172A] truncate">
+              <h2 className="font-display text-lg font-bold text-[#1B1B1F] truncate">
                 {profile.displayName || 'Voluntário'}
               </h2>
-              <p className="text-sm text-slate-500 truncate">
+              <p className="text-sm text-[#44464F] truncate">
                 {profile.churchName || 'Nenhuma igreja vinculada'}
               </p>
               {profile.userEmail && (
-                <p className="text-xs text-slate-400 truncate">{profile.userEmail}</p>
+                <p className="text-xs text-[#757780] truncate mt-0.5">{profile.userEmail}</p>
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#0A58CA] text-white">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#001840] text-white">
               <User className="w-3.5 h-3.5" />
               {profile.mode === 'authenticated'
                 ? `Conta autenticada (${roleLabel})`
@@ -400,9 +404,9 @@ export function ProfilePage() {
             <ConnectivityBadge indicator={indicator} pendingCount={pendingSyncCount} />
           </div>
 
-          <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+          <form onSubmit={(e) => void handleSave(e)} className="space-y-4 pt-1">
             <div className="space-y-1.5">
-              <label htmlFor="profileName" className="block text-sm font-semibold text-[#0F172A]">
+              <label htmlFor="profileName" className="block text-xs font-semibold text-[#1B1B1F]">
                 Nome ou apelido
               </label>
               <input
@@ -410,17 +414,19 @@ export function ProfilePage() {
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
+                className="w-full h-11 px-3.5 rounded-[10px] bg-[#FAF8FD] border border-[#E1E2EC] text-sm text-[#1B1B1F] focus:outline-none focus:ring-2 focus:ring-[#001840]/15 focus:border-[#001840] focus:bg-white"
               />
             </div>
 
             {savedFeedback && (
-              <p className="text-xs font-semibold text-[#137333]">{savedFeedback}</p>
+              <p className="text-xs font-semibold text-[#14532D] bg-[#DCFCE7] rounded-[8px] px-3 py-2">
+                {savedFeedback}
+              </p>
             )}
 
             <button
               type="submit"
-              className="w-full h-12 rounded-xl bg-[#102A4C] hover:bg-[#1a3d6e] text-white font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+              className="w-full h-11 rounded-[10px] bg-[#001840] hover:bg-[#162D59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Save className="w-4 h-4" />
               Salvar alterações
@@ -430,516 +436,533 @@ export function ProfilePage() {
               <button
                 type="button"
                 onClick={() => navigate('/conta')}
-                className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full h-11 px-3.5 rounded-[10px] bg-white border border-[#E1E2EC] hover:bg-[#F5F3F7] text-[#1B1B1F] font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <Building2 className="w-4 h-4" />
-                {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
+                <Building2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="w-full h-12 px-4 rounded-xl bg-white border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full h-11 px-3.5 rounded-[10px] bg-white border border-[#FFDAD6] text-[#BA1A1A] hover:bg-[#FFDAD6]/40 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
-                Sair
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>Sair</span>
               </button>
             </div>
           </form>
         </section>
 
-        {/* Active Church Card (logo + name + logo editor for root/leader) */}
-        {profile.mode === 'authenticated' && (
-          <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#0A58CA]" />
-                <h2 className="font-bold text-base text-[#0F172A]">Grupo / Igreja atual</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/conta')}
-                className="text-xs font-semibold text-[#0A58CA] hover:underline cursor-pointer"
-              >
-                Gerenciar grupos
-              </button>
-            </div>
-
-            {profile.activeChurchId ? (
-              <div className="space-y-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-14 h-14 rounded-2xl bg-[#EAF2FC] border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
-                    {profile.activeChurchLogoUrl ? (
-                      <img
-                        src={profile.activeChurchLogoUrl}
-                        alt={profile.churchName || 'Logo da igreja'}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Building2 className="w-6 h-6 text-[#102A4C]" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-base font-bold text-[#0F172A] truncate">
-                      {profile.churchName}
-                    </div>
-                    <div className="text-xs text-slate-500">Seu papel: {roleLabel}</div>
-                  </div>
+        {/* Right Column: Church, Requests, Admins, Sync, Preferences & Storage */}
+        <div className="lg:col-span-7 space-y-5">
+          {/* Active Church Card */}
+          {profile.mode === 'authenticated' && (
+            <section className="rounded-[14px] bg-white border border-[#E1E2EC] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-5 h-5 text-[#001840]" />
+                  <h2 className="font-display font-semibold text-base text-[#1B1B1F]">
+                    Grupo / Igreja atual
+                  </h2>
                 </div>
-
-                {canManageChurch && (
-                  <div className="pt-3 border-t border-slate-100 space-y-2">
-                    <ImageUploadField
-                      variant="logo"
-                      compact
-                      label="Logo da igreja"
-                      value={profile.activeChurchLogoUrl}
-                      fallbackText={profile.churchName}
-                      onChange={handleChurchLogoChange}
-                      disabled={!isOnline}
-                      helperText="Esta logo aparece na listagem e busca de igrejas da plataforma."
-                    />
-                    {logoFeedback && (
-                      <p className="text-xs font-semibold text-[#137333]">{logoFeedback}</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl bg-[#F7F9FC] border border-slate-200 p-4 space-y-3">
-                <p className="text-sm text-slate-600">
-                  Você ainda não faz parte de um grupo de igreja. Pesquise sua igreja para pedir
-                  entrada ou crie um novo grupo como responsável.
-                </p>
                 <button
                   type="button"
                   onClick={() => navigate('/conta')}
-                  className="h-10 px-4 rounded-xl bg-[#102A4C] hover:bg-[#1a3d6e] text-white font-semibold text-xs cursor-pointer"
+                  className="text-xs font-semibold text-[#001840] hover:underline cursor-pointer"
                 >
-                  Buscar ou criar igreja
+                  Gerenciar grupos
                 </button>
               </div>
-            )}
-          </section>
-        )}
 
-        {/* Pending Join Requests Approval Section (Root / Leader / Admin) */}
-        {canManageChurch && (
-          <section
-            id="solicitacoes"
-            className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <UserCheck className="w-5 h-5 text-[#0A58CA]" />
-                <h2 className="font-bold text-base text-[#0F172A]">Solicitações de entrada</h2>
-                {joinRequests.length > 0 && (
-                  <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-[#0A58CA] text-white text-xs font-bold">
-                    {joinRequests.length}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={loadingRequests || !isOnline}
-                onClick={() => void loadPendingRequests()}
-                className="text-xs font-semibold text-[#0A58CA] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingRequests ? 'animate-spin' : ''}`} />
-                Atualizar
-              </button>
-            </div>
-
-            {requestFeedback && (
-              <p className="text-xs font-semibold text-[#102A4C] bg-[#EAF2FC] rounded-xl p-3">
-                {requestFeedback}
-              </p>
-            )}
-
-            {!isOnline ? (
-              <p className="text-xs text-slate-500">
-                Conecte-se à internet para visualizar e aprovar solicitações de entrada.
-              </p>
-            ) : joinRequests.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                Nenhuma solicitação pendente no momento.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {joinRequests.map((req) => {
-                  const busy = requestActionId === req.id;
-                  const reqInitial = (req.user.name || req.user.email || 'U')
-                    .charAt(0)
-                    .toUpperCase();
-                  return (
-                    <div
-                      key={req.id}
-                      className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-full bg-[#EAF2FC] text-[#102A4C] font-bold text-base flex items-center justify-center overflow-hidden shrink-0">
-                          {req.user.avatarUrl ? (
-                            <img
-                              src={req.user.avatarUrl}
-                              alt={req.user.name}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            reqInitial
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-[#0F172A] truncate">
-                            {req.user.name}
-                          </div>
-                          <div className="text-xs text-slate-500 truncate">{req.user.email}</div>
-                          {req.message && (
-                            <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                              "{req.message}"
-                            </p>
-                          )}
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            Solicitado em {formatDateTimeBr(req.createdAt)}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleReviewRequest(req.id, 'approve')}
-                          className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl bg-[#137333] hover:bg-[#0f5c28] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          Aprovar
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleReviewRequest(req.id, 'reject')}
-                          className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          Recusar
-                        </button>
-                      </div>
+              {profile.activeChurchId ? (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-[10px] bg-[#F5F3F7] border border-[#E1E2EC] flex items-center justify-center overflow-hidden shrink-0">
+                      {profile.activeChurchLogoUrl ? (
+                        <img
+                          src={profile.activeChurchLogoUrl}
+                          alt={profile.churchName || 'Logo da igreja'}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Building2 className="w-5 h-5 text-[#001840]" />
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
+                    <div className="min-w-0">
+                      <div className="font-display text-base font-bold text-[#1B1B1F] truncate">
+                        {profile.churchName}
+                      </div>
+                      <div className="text-xs text-[#44464F]">Seu papel: {roleLabel}</div>
+                    </div>
+                  </div>
 
-        {/* Membros e administradores do grupo (root/admin, limite de 3 admins) */}
-        {canManageAdmins && (
-          <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+                  {canManageChurch && (
+                    <div className="pt-3 border-t border-[#F5F3F7] space-y-2">
+                      <ImageUploadField
+                        variant="logo"
+                        compact
+                        label="Logo da igreja"
+                        value={profile.activeChurchLogoUrl}
+                        fallbackText={profile.churchName}
+                        onChange={handleChurchLogoChange}
+                        disabled={!isOnline}
+                        helperText="Esta logo aparece na listagem e busca de igrejas da plataforma."
+                      />
+                      {logoFeedback && (
+                        <p className="text-xs font-semibold text-[#14532D]">{logoFeedback}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-[10px] bg-[#F5F3F7] border border-[#E1E2EC] p-4 space-y-3">
+                  <p className="text-sm text-[#44464F]">
+                    Você ainda não faz parte de um grupo de igreja. Pesquise sua igreja para pedir
+                    entrada ou crie um novo grupo como responsável.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/conta')}
+                    className="h-10 px-4 rounded-[10px] bg-[#001840] hover:bg-[#162D59] text-white font-semibold text-xs cursor-pointer transition-colors"
+                  >
+                    Buscar ou criar igreja
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Pending Join Requests Approval Section */}
+          {canManageChurch && (
+            <section
+              id="solicitacoes"
+              className="rounded-[14px] bg-white border border-[#E1E2EC] p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-[#001840]" />
+                  <h2 className="font-display font-semibold text-base text-[#1B1B1F]">
+                    Solicitações de entrada
+                  </h2>
+                  {joinRequests.length > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-[#001840] text-white text-xs font-bold font-mono tabular-nums">
+                      {joinRequests.length}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingRequests || !isOnline}
+                  onClick={() => void loadPendingRequests()}
+                  className="text-xs font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingRequests ? 'animate-spin' : ''}`} />
+                  Atualizar
+                </button>
+              </div>
+
+              {requestFeedback && (
+                <p className="text-xs font-semibold text-[#001840] bg-[#EEF2FB] rounded-[10px] p-3">
+                  {requestFeedback}
+                </p>
+              )}
+
+              {!isOnline ? (
+                <p className="text-xs text-[#44464F]">
+                  Conecte-se à internet para visualizar e aprovar solicitações de entrada.
+                </p>
+              ) : joinRequests.length === 0 ? (
+                <p className="text-sm text-[#44464F]">Nenhuma solicitação pendente no momento.</p>
+              ) : (
+                <div className="space-y-3">
+                  {joinRequests.map((req) => {
+                    const busy = requestActionId === req.id;
+                    const reqInitial = (req.user.name || req.user.email || 'U')
+                      .charAt(0)
+                      .toUpperCase();
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-[10px] bg-[#FAF8FD] border border-[#E1E2EC] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-full bg-[#EFEDF2] text-[#001840] font-bold text-sm flex items-center justify-center overflow-hidden shrink-0">
+                            {req.user.avatarUrl ? (
+                              <img
+                                src={req.user.avatarUrl}
+                                alt={req.user.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              reqInitial
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[#1B1B1F] truncate">
+                              {req.user.name}
+                            </div>
+                            <div className="text-xs text-[#44464F] truncate">{req.user.email}</div>
+                            {req.message && (
+                              <p className="text-xs text-[#44464F] mt-1 line-clamp-2">
+                                "{req.message}"
+                              </p>
+                            )}
+                            <div className="text-[11px] text-[#757780] mt-0.5 font-mono">
+                              Solicitado em {formatDateTimeBr(req.createdAt)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReviewRequest(req.id, 'approve')}
+                            className="flex-1 sm:flex-none h-9 px-3.5 rounded-[8px] bg-[#15803D] hover:bg-[#14532D] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Aprovar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReviewRequest(req.id, 'reject')}
+                            className="flex-1 sm:flex-none h-9 px-3.5 rounded-[8px] border border-[#FFDAD6] bg-white text-[#BA1A1A] hover:bg-[#FFDAD6]/40 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Recusar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Members & Admins (max 3 admins + transfer flow) */}
+          {canManageAdmins && (
+            <section className="rounded-[14px] bg-white border border-[#E1E2EC] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#001840]" />
+                  <h2 className="font-display font-semibold text-base text-[#1B1B1F]">
+                    Membros e administradores do grupo
+                  </h2>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold font-mono tabular-nums bg-[#F5F3F7] text-[#001840]">
+                  {adminCount} de {maxAdmins} admins
+                </span>
+              </div>
+
+              <p className="text-xs text-[#44464F] leading-relaxed">
+                Administradores podem aprovar novos membros, editar a logo da igreja, cancelar
+                ocorrências e gerenciar a equipe. Cada grupo pode ter no máximo {maxAdmins}{' '}
+                administradores.
+              </p>
+
+              {memberFeedback && (
+                <p className="text-xs font-semibold text-[#14532D] bg-[#DCFCE7] rounded-[10px] p-3">
+                  {memberFeedback}
+                </p>
+              )}
+              {memberError && (
+                <p className="text-xs font-semibold text-[#93000A] bg-[#FFDAD6] rounded-[10px] p-3">
+                  {memberError}
+                </p>
+              )}
+
+              {transferCandidate && (
+                <div className="rounded-[10px] bg-[#FEF3C7] border border-[#F59E0B] p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-[#B45309] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <h3 className="font-display text-sm font-bold text-[#78350F]">
+                        Limite de {maxAdmins} administradores atingido
+                      </h3>
+                      <p className="text-xs text-[#78350F] leading-relaxed">
+                        Este grupo já atingiu o limite máximo de {maxAdmins} administradores. Se
+                        você continuar, sua posição de administrador será transferida para{' '}
+                        <strong>{transferCandidate.name}</strong> e você passará a ser membro comum.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      disabled={promotingUserId === transferCandidate.userId}
+                      onClick={() => void handlePromoteMember(transferCandidate, true)}
+                      className="flex-1 h-10 px-4 rounded-[10px] bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white font-semibold text-xs cursor-pointer"
+                    >
+                      {promotingUserId === transferCandidate.userId
+                        ? 'Transferindo...'
+                        : 'Transferir minha posição de admin'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransferCandidate(null)}
+                      className="h-10 px-4 rounded-[10px] bg-white border border-[#E1E2EC] hover:bg-[#F5F3F7] text-xs font-semibold text-[#1B1B1F] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!isOnline ? (
+                <p className="text-xs text-[#44464F]">
+                  Conecte-se à internet para gerenciar os membros e administradores do grupo.
+                </p>
+              ) : loadingMembers && members.length === 0 ? (
+                <p className="text-xs text-[#44464F]">Carregando membros...</p>
+              ) : members.length === 0 ? (
+                <p className="text-xs text-[#44464F]">Nenhum membro encontrado neste grupo.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {members.map((m) => {
+                    const isAdminMember = ADMIN_ROLES.has(m.role);
+                    const isSelf = m.userId === profile.userId;
+                    const mRoleLabel =
+                      m.role in CHURCH_ROLE_LABELS
+                        ? CHURCH_ROLE_LABELS[m.role as ChurchRole]
+                        : m.role;
+                    const busy = promotingUserId === m.userId;
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-[10px] bg-[#FAF8FD] border border-[#E1E2EC] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-full bg-[#EFEDF2] border border-[#E1E2EC] flex items-center justify-center overflow-hidden shrink-0">
+                            {m.avatarUrl ? (
+                              <img
+                                src={m.avatarUrl}
+                                alt={m.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-xs font-bold text-[#001840]">
+                                {m.name.slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-semibold text-[#1B1B1F] truncate">
+                                {m.name}
+                                {isSelf ? ' (você)' : ''}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  isAdminMember
+                                    ? 'bg-[#001840] text-white'
+                                    : 'bg-[#EFEDF2] text-[#44464F]'
+                                }`}
+                              >
+                                {isAdminMember ? `Admin (${mRoleLabel})` : mRoleLabel}
+                              </span>
+                            </div>
+                            {m.email && (
+                              <div className="text-xs text-[#44464F] truncate">{m.email}</div>
+                            )}
+                          </div>
+                        </div>
+
+                        {!isAdminMember && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handlePromoteMember(m, false)}
+                            className="h-9 px-3.5 rounded-[8px] bg-white border border-[#C5C6D0] hover:bg-[#F5F3F7] text-[#001840] font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            <Shield className="w-3.5 h-3.5" />
+                            {busy ? 'Promovendo...' : 'Tornar admin'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Sync Status Card */}
+          <section className="rounded-[14px] bg-white border border-[#E1E2EC] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#0A58CA]" />
-                <h2 className="font-bold text-base text-[#0F172A]">
-                  Membros e administradores do grupo
+                <CloudUpload className="w-5 h-5 text-[#001840]" />
+                <h2 className="font-display font-semibold text-base text-[#1B1B1F]">
+                  Sincronização
                 </h2>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#EAF2FC] text-[#0A58CA]">
-                {adminCount} de {maxAdmins} admins
+              <span className="font-mono text-xs text-[#44464F] tabular-nums">
+                {pendingSyncCount} pendente(s)
               </span>
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Administradores podem aprovar novos membros, editar a logo da igreja, cancelar
-              ocorrências e gerenciar a equipe. Cada grupo pode ter no máximo {maxAdmins}{' '}
-              administradores.
+            <p className="text-xs text-[#44464F] leading-relaxed">
+              {lastSyncAt
+                ? `Última sincronização: ${formatDateTimeBr(lastSyncAt)}.`
+                : 'Nenhuma sincronização com a nuvem concluída ainda.'}{' '}
+              A sincronização ocorre apenas com o aplicativo aberto — sem consumo contínuo em
+              segundo plano.
             </p>
 
-            {memberFeedback && (
-              <p className="text-xs font-semibold text-[#137333] bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                {memberFeedback}
-              </p>
-            )}
-            {memberError && (
-              <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
-                {memberError}
+            {(syncMessage || lastSyncError) && (
+              <p className="text-xs font-medium text-[#001840] bg-[#EEF2FB] rounded-[10px] p-3">
+                {syncMessage || lastSyncError}
               </p>
             )}
 
-            {transferCandidate && (
-              <div className="rounded-xl bg-amber-50 border-2 border-amber-300 p-4 space-y-3">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-bold text-[#0F172A]">
-                      Limite de {maxAdmins} administradores atingido
-                    </h3>
-                    <p className="text-xs text-slate-700 leading-relaxed">
-                      Este grupo já atingiu o limite máximo de {maxAdmins} administradores. Se você
-                      continuar, sua posição de administrador será transferida para{' '}
-                      <strong>{transferCandidate.name}</strong> e você passará a ser membro comum.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    disabled={promotingUserId === transferCandidate.userId}
-                    onClick={() => void handlePromoteMember(transferCandidate, true)}
-                    className="flex-1 h-10 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-semibold text-xs cursor-pointer"
-                  >
-                    {promotingUserId === transferCandidate.userId
-                      ? 'Transferindo...'
-                      : 'Transferir minha posição de admin'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTransferCandidate(null)}
-                    className="h-10 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!isOnline ? (
-              <p className="text-xs text-slate-500">
-                Conecte-se à internet para gerenciar os membros e administradores do grupo.
-              </p>
-            ) : loadingMembers && members.length === 0 ? (
-              <p className="text-xs text-slate-500">Carregando membros...</p>
-            ) : members.length === 0 ? (
-              <p className="text-xs text-slate-500">Nenhum membro encontrado neste grupo.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {members.map((m) => {
-                  const isAdminMember = ADMIN_ROLES.has(m.role);
-                  const isSelf = m.userId === profile.userId;
-                  const mRoleLabel =
-                    m.role in CHURCH_ROLE_LABELS
-                      ? CHURCH_ROLE_LABELS[m.role as ChurchRole]
-                      : m.role;
-                  const busy = promotingUserId === m.userId;
-                  return (
-                    <div
-                      key={m.id}
-                      className="rounded-xl bg-[#F7F9FC] border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-[#EAF2FC] border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
-                          {m.avatarUrl ? (
-                            <img
-                              src={m.avatarUrl}
-                              alt={m.name}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <span className="text-xs font-bold text-[#102A4C]">
-                              {m.name.slice(0, 2).toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-bold text-[#0F172A] truncate">
-                              {m.name}
-                              {isSelf ? ' (você)' : ''}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                isAdminMember
-                                  ? 'bg-[#0A58CA] text-white'
-                                  : 'bg-slate-200 text-slate-700'
-                              }`}
-                            >
-                              {isAdminMember ? `Admin (${mRoleLabel})` : mRoleLabel}
-                            </span>
-                          </div>
-                          {m.email && (
-                            <div className="text-xs text-slate-500 truncate">{m.email}</div>
-                          )}
-                        </div>
-                      </div>
-
-                      {!isAdminMember && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handlePromoteMember(m, false)}
-                          className="h-9 px-3.5 rounded-xl bg-white border border-[#0A58CA]/40 hover:bg-[#EAF2FC] text-[#0A58CA] font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
-                        >
-                          <Shield className="w-3.5 h-3.5" />
-                          {busy ? 'Promovendo...' : 'Tornar admin'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={() => void handleManualSync()}
+              className="w-full h-11 rounded-[10px] bg-[#F5F3F7] hover:bg-[#EFEDF2] text-[#001840] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Sincronizando...' : 'Sincronizar agora'}
+            </button>
           </section>
-        )}
 
-        {/* Sync Status Card */}
-        <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CloudUpload className="w-5 h-5 text-[#0A58CA]" />
-              <h2 className="font-bold text-base text-[#0F172A]">Sincronização</h2>
-            </div>
-            <span className="text-xs text-slate-500">
-              {pendingSyncCount} pendente(s)
-            </span>
-          </div>
-
-          <p className="text-xs text-slate-600 leading-relaxed">
-            {lastSyncAt
-              ? `Última sincronização: ${formatDateTimeBr(lastSyncAt)}.`
-              : 'Nenhuma sincronização com a nuvem concluída ainda.'}{' '}
-            A sincronização ocorre apenas com o aplicativo aberto — sem consumo contínuo em segundo plano.
-          </p>
-
-          {(syncMessage || lastSyncError) && (
-            <p className="text-xs font-medium text-[#102A4C] bg-[#EAF2FC] rounded-xl p-3">
-              {syncMessage || lastSyncError}
-            </p>
+          {/* Conflicts Resolver */}
+          {unresolvedConflictsCount > 0 && (
+            <section className="rounded-[14px] bg-[#FEF3C7] border border-[#F59E0B] p-5 space-y-3">
+              <div className="flex items-center gap-2 text-[#78350F] font-display font-bold">
+                <AlertTriangle className="w-5 h-5" />
+                {unresolvedConflictsCount} conflito(s) de sincronização
+              </div>
+              <p className="text-xs text-[#78350F]">
+                Alguns registros foram modificados em outro dispositivo. Nenhum dado foi sobrescrito
+                silenciosamente. Escolha qual versão deseja manter:
+              </p>
+              <div className="space-y-3">
+                {conflicts.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-[10px] bg-white border border-[#F3DFB5] p-3 space-y-2"
+                  >
+                    <div className="text-xs font-semibold text-[#1B1B1F]">
+                      {c.entityType} • {c.message}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void resolveConflictLocal(c.id, 'keep_local').then(() => triggerSync(true))
+                        }
+                        className="flex-1 h-9 rounded-[8px] bg-[#001840] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Manter minha versão
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void resolveConflictLocal(c.id, 'accept_server')}
+                        className="flex-1 h-9 rounded-[8px] border border-[#E1E2EC] text-xs font-semibold text-[#1B1B1F] cursor-pointer"
+                      >
+                        Aceitar da nuvem
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={() => void handleManualSync()}
-            className="w-full h-11 rounded-xl border border-[#0A58CA]/40 text-[#0A58CA] hover:bg-[#EAF2FC] font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Sincronizando...' : 'Sincronizar agora'}
-          </button>
-        </section>
+          {/* Interface Preferences */}
+          <section className="rounded-[14px] bg-white border border-[#E1E2EC] p-5 space-y-4">
+            <h2 className="font-display font-semibold text-base text-[#1B1B1F]">
+              Preferências de interface
+            </h2>
 
-        {/* Conflicts Resolver */}
-        {unresolvedConflictsCount > 0 && (
-          <section className="rounded-2xl bg-amber-50 border border-amber-300 p-5 space-y-3">
-            <div className="flex items-center gap-2 text-amber-900 font-bold">
-              <AlertTriangle className="w-5 h-5" />
-              {unresolvedConflictsCount} conflito(s) de sincronização
-            </div>
-            <p className="text-xs text-amber-900">
-              Alguns registros foram modificados em outro dispositivo. Nenhum dado foi sobrescrito
-              silenciosamente. Escolha qual versão deseja manter:
-            </p>
-            <div className="space-y-3">
-              {conflicts.map((c) => (
-                <div key={c.id} className="rounded-xl bg-white border border-amber-200 p-3 space-y-2">
-                  <div className="text-xs font-bold text-[#0F172A]">
-                    {c.entityType} • {c.message}
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void resolveConflictLocal(c.id, 'keep_local').then(() => triggerSync(true))
-                      }
-                      className="flex-1 h-9 rounded-lg bg-[#102A4C] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Manter minha versão
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void resolveConflictLocal(c.id, 'accept_server')}
-                      className="flex-1 h-9 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer"
-                    >
-                      Aceitar da nuvem
-                    </button>
-                  </div>
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Bell className="w-5 h-5 text-[#001840] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-sm font-semibold text-[#1B1B1F]">Avisos durante o culto</div>
+                  <p className="text-xs text-[#44464F]">
+                    Lembretes discretos para conferir equipamentos antes do evento.
+                  </p>
                 </div>
-              ))}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={profile.serviceAlertsEnabled}
+                onClick={() =>
+                  void updateProfile({ serviceAlertsEnabled: !profile.serviceAlertsEnabled })
+                }
+                className={`w-12 h-7 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                  profile.serviceAlertsEnabled ? 'bg-[#001840]' : 'bg-[#E3E2E6]'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full bg-white shadow transition-transform ${
+                    profile.serviceAlertsEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F5F3F7]">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-[#001840] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-sm font-semibold text-[#1B1B1F]">Animações reduzidas</div>
+                  <p className="text-xs text-[#44464F]">
+                    Desativa animações contínuas e deixa as transições mais diretas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={profile.reducedMotion}
+                onClick={() => void updateProfile({ reducedMotion: !profile.reducedMotion })}
+                className={`w-12 h-7 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                  profile.reducedMotion ? 'bg-[#001840]' : 'bg-[#E3E2E6]'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full bg-white shadow transition-transform ${
+                    profile.reducedMotion ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
           </section>
-        )}
 
-        {/* Interface Preferences */}
-        <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
-          <h2 className="font-bold text-base text-[#0F172A]">Preferências de interface</h2>
-
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <Bell className="w-5 h-5 text-[#0A58CA] shrink-0 mt-0.5" />
+          {/* Storage status */}
+          {storageStatus && (
+            <section className="rounded-[14px] bg-white border border-[#E1E2EC] p-4 flex items-center gap-3 text-xs text-[#44464F]">
+              <HardDrive className="w-5 h-5 text-[#001840] shrink-0" />
               <div>
-                <div className="text-sm font-bold text-[#0F172A]">Avisos durante o culto</div>
-                <p className="text-xs text-slate-500">
-                  Lembretes discretos para conferir equipamentos antes do evento.
-                </p>
+                <div className="font-semibold text-[#1B1B1F]">Armazenamento offline</div>
+                <div>
+                  {storageStatus.persisted
+                    ? 'Armazenamento persistente ativo no dispositivo.'
+                    : 'Armazenamento local ativo (IndexedDB).'}
+                </div>
               </div>
-            </div>
+            </section>
+          )}
+
+          {/* Admin link */}
+          {profile.isPlatformAdmin && (
             <button
               type="button"
-              role="switch"
-              aria-checked={profile.serviceAlertsEnabled}
-              onClick={() => void updateProfile({ serviceAlertsEnabled: !profile.serviceAlertsEnabled })}
-              className={`w-12 h-7 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
-                profile.serviceAlertsEnabled ? 'bg-[#102A4C]' : 'bg-slate-200'
-              }`}
+              onClick={() => navigate('/admin')}
+              className="w-full h-11 rounded-[10px] bg-[#001840] hover:bg-[#162D59] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
-              <span
-                className={`block w-6 h-6 rounded-full bg-white shadow transition-transform ${
-                  profile.serviceAlertsEnabled ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
+              <Shield className="w-4 h-4" />
+              Abrir painel administrativo
             </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100">
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-[#0A58CA] shrink-0 mt-0.5" />
-              <div>
-                <div className="text-sm font-bold text-[#0F172A]">Animações reduzidas</div>
-                <p className="text-xs text-slate-500">
-                  Deixa as transições mais rápidas e diretas.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={profile.reducedMotion}
-              onClick={() => void updateProfile({ reducedMotion: !profile.reducedMotion })}
-              className={`w-12 h-7 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
-                profile.reducedMotion ? 'bg-[#102A4C]' : 'bg-slate-200'
-              }`}
-            >
-              <span
-                className={`block w-6 h-6 rounded-full bg-white shadow transition-transform ${
-                  profile.reducedMotion ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-        </section>
-
-        {/* Storage status */}
-        {storageStatus && (
-          <section className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center gap-3 text-xs text-slate-600">
-            <HardDrive className="w-5 h-5 text-[#102A4C] shrink-0" />
-            <div>
-              <div className="font-bold text-[#0F172A]">Armazenamento offline</div>
-              <div>
-                {storageStatus.persisted
-                  ? 'Armazenamento persistente ativo no dispositivo.'
-                  : 'Armazenamento local ativo (IndexedDB).'}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Admin link */}
-        {profile.isPlatformAdmin && (
-          <button
-            type="button"
-            onClick={() => navigate('/admin')}
-            className="w-full h-12 rounded-2xl bg-[#102A4C] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Shield className="w-4 h-4" />
-            Abrir painel administrativo
-          </button>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
