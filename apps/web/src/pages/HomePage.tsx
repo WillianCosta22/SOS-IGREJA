@@ -1,7 +1,6 @@
 import {
   computeDiagnosticProgress,
   occurrenceDisplayTitle,
-  occurrenceEquipmentName,
 } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -9,7 +8,6 @@ import {
   Building2,
   ChevronRight,
   ClipboardPlus,
-  ListChecks,
   User,
   UserCheck,
   WifiOff,
@@ -116,10 +114,10 @@ export function HomePage() {
     .slice(0, 4);
 
   return (
-    <div className="px-5 pt-6 pb-4 lg:px-10 lg:pt-9 space-y-8">
+    <div className="px-5 pt-5 pb-6 lg:px-10 lg:pt-9 flex flex-col min-h-[calc(100dvh-6rem)] lg:min-h-0 lg:block">
       {/* Header */}
       <header className="flex items-start justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             {profile.churchName && (
               <div className="flex items-center gap-2 min-w-0">
@@ -173,7 +171,7 @@ export function HomePage() {
       {(pendingJoinCount > 0 ||
         (profile.mode === 'authenticated' && !profile.activeChurchId) ||
         !isOnline) && (
-        <div className="space-y-3">
+        <div className="space-y-3 mt-4">
           {pendingJoinCount > 0 && (
             <button
               type="button"
@@ -234,188 +232,168 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Editorial Focal Hero Card */}
-      <section className="rounded-[14px] hero-gradient-shift text-white p-6 lg:p-8 space-y-5">
-        <div className="space-y-2 max-w-xl">
-          <h2 className="font-display text-[22px] lg:text-[26px] font-bold tracking-[-0.015em] leading-snug">
-            O que está acontecendo?
-          </h2>
-          <p className="text-sm text-white/85 leading-relaxed">
-            Encontre uma solução guiada por setor ou registre uma ocorrência para a equipe técnica.
-          </p>
-        </div>
+      {/* Hero — generous breathing room above and below, sitting near the middle on mobile */}
+      <div className="flex-1 flex flex-col justify-center py-12 sm:py-14 lg:flex-none lg:py-12">
+        <section className="rounded-[14px] hero-gradient-shift text-white p-5 sm:p-6">
+          <div className="space-y-1 max-w-xl">
+            <h2 className="font-display text-[21px] sm:text-[22px] lg:text-[24px] font-semibold tracking-[-0.01em] leading-snug">
+              O que está acontecendo?
+            </h2>
+            <p className="text-[13px] leading-relaxed text-white/80">
+              Encontre orientações passo a passo ou registre uma ocorrência para a equipe.
+            </p>
+          </div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/setores')}
-            className="h-11 px-5 rounded-[10px] bg-white text-[#001840] hover:bg-[#F5F3F7] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <span>Encontrar solução</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/ocorrencias/nova')}
-            className="h-11 px-5 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/30 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <ClipboardPlus className="w-4 h-4" />
-            <span>Registrar ocorrência</span>
-          </button>
-        </div>
-      </section>
+          <div className="mt-4 flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigate('/setores')}
+              className="h-11 px-5 rounded-[10px] bg-white text-[#001840] hover:bg-[#F5F3F7] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>Encontrar solução</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/ocorrencias/nova')}
+              className="h-11 px-5 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/30 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <ClipboardPlus className="w-4 h-4" />
+              <span>Registrar ocorrência</span>
+            </button>
+          </div>
+        </section>
+      </div>
 
-      {/* Main 2-column Desktop Grid: Recent Problems + Continue Where I Left Off */}
+      {/* Continue (mobile first) + Recent problems */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Recent Occurrences */}
-        <section className="lg:col-span-7 space-y-3.5">
+        {/* Continue Where I Left Off */}
+        <section
+          className={`order-1 lg:order-2 lg:col-span-5 space-y-2 ${
+            interruptedInfo ? '' : 'hidden lg:block'
+          }`}
+        >
+          <h2 className="text-[12px] font-semibold tracking-[0.01em] text-[#44464F]">
+            Continuar de onde parei
+          </h2>
+
+          {interruptedInfo ? (
+            <article className="rounded-[10px] bg-white border border-[#E1E2EC] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-semibold text-[#1B1B1F] truncate">
+                    {interruptedInfo.procedureName}
+                  </h3>
+                  <p className="text-[13px] text-[#44464F] mt-0.5">
+                    {interruptedInfo.sectorName
+                      ? `${interruptedInfo.sectorName} • Etapa ${interruptedInfo.progress.currentStepNumber} de ${interruptedInfo.progress.totalSteps}`
+                      : `Etapa ${interruptedInfo.progress.currentStepNumber} de ${interruptedInfo.progress.totalSteps}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/diagnostico/${interruptedInfo.session.id}`)}
+                  className="shrink-0 h-9 px-3 rounded-[10px] bg-[#F5F3F7] hover:bg-[#EFEDF2] text-[#001840] font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  Continuar
+                </button>
+              </div>
+              <div className="w-full h-1 rounded-full bg-[#E9E7EC] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#162D59]"
+                  style={{ width: `${Math.max(8, interruptedInfo.progress.percent)}%` }}
+                />
+              </div>
+            </article>
+          ) : (
+            <div className="rounded-[10px] bg-white border border-dashed border-[#C5C6D0] px-4 py-3">
+              <p className="text-[13px] text-[#44464F]">Nenhum diagnóstico pausado.</p>
+            </div>
+          )}
+        </section>
+
+        {/* Recent Occurrences — single grouped list */}
+        <section className="order-2 lg:order-1 lg:col-span-7 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
+            <h2 className="text-[12px] font-semibold tracking-[0.01em] text-[#44464F]">
               Problemas recentes
             </h2>
             <button
               type="button"
               onClick={() => navigate('/historico')}
-              className="text-xs font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              className="text-[12px] font-semibold text-[#001840] hover:underline cursor-pointer"
             >
               Ver histórico
-              <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {recentOccurrences.length > 0 ? (
-            <div className="space-y-2.5">
-              {recentOccurrences.map((occ) => {
+            <div className="rounded-[12px] bg-white border border-[#E1E2EC] divide-y divide-[#E1E2EC] overflow-hidden">
+              {recentOccurrences.map((occ, index) => {
                 const sector = sectors.find((s) => s.id === occ.sectorId);
                 const problem = problems.find((p) => p.id === occ.problemId);
                 const title = occurrenceDisplayTitle(occ, problem?.title);
-                const equipmentName = occurrenceEquipmentName(occ);
                 return (
                   <button
                     key={occ.id}
                     type="button"
                     onClick={() => navigate(`/ocorrencias/${occ.id}`)}
-                    className="w-full text-left rounded-[10px] bg-white border border-[#E1E2EC] hover:border-[#001840]/40 p-4 flex items-start justify-between gap-3 transition-colors cursor-pointer"
+                    className={`w-full text-left px-3.5 py-3 items-center justify-between gap-3 hover:bg-[#F5F3F7] transition-colors cursor-pointer ${
+                      index >= 2 ? 'hidden lg:flex' : 'flex'
+                    }`}
                   >
-                    <div className="min-w-0 space-y-2">
-                      <div>
-                        <h3 className="font-display font-semibold text-[15px] text-[#1B1B1F] truncate">
-                          {title}
-                        </h3>
-                        <p className="text-xs text-[#44464F] mt-0.5">
-                          {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <OccurrenceStatusBadge status={occ.status} />
-                        {equipmentName && (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F5F3F7] text-[#44464F]">
-                            {equipmentName}
-                          </span>
-                        )}
-                      </div>
+                    <div className="min-w-0">
+                      <h3 className="text-[15px] font-semibold text-[#1B1B1F] truncate">{title}</h3>
+                      <p className="text-[13px] text-[#44464F] mt-0.5 truncate">
+                        {sector?.name ?? 'Setor'} • {formatRelativeTime(occ.occurredAt)}
+                      </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[#757780] shrink-0 mt-1" />
+                    <OccurrenceStatusBadge status={occ.status} className="shrink-0" />
                   </button>
                 );
               })}
             </div>
           ) : (
-            <div className="rounded-[10px] bg-white border border-dashed border-[#C5C6D0] p-6 text-center space-y-1.5">
-              <p className="text-sm font-semibold text-[#1B1B1F]">Nenhuma ocorrência recente</p>
-              <p className="text-xs text-[#44464F]">
+            <div className="rounded-[12px] bg-white border border-dashed border-[#C5C6D0] px-4 py-4 text-center">
+              <p className="text-[13px] font-semibold text-[#1B1B1F]">Nenhuma ocorrência recente</p>
+              <p className="text-xs text-[#44464F] mt-1">
                 Quando um problema for registrado ou diagnosticado, ele aparecerá aqui.
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* Continue Where I Left Off */}
-        <section className="lg:col-span-5 space-y-3.5">
-          <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
-            Continuar de onde parei
-          </h2>
-
-          {interruptedInfo ? (
-            <article className="rounded-[10px] bg-white border border-[#E1E2EC] p-5 space-y-4">
-              <div className="space-y-1">
-                <h3 className="font-display font-semibold text-[16px] text-[#1B1B1F] leading-snug">
-                  {interruptedInfo.procedureName}
-                </h3>
-                <p className="text-xs text-[#44464F]">
-                  {interruptedInfo.sectorName
-                    ? `${interruptedInfo.sectorName} • Diagnóstico pausado`
-                    : 'Diagnóstico pausado'}
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-[#44464F]">Progresso salvo</span>
-                  <span className="font-mono font-medium text-[#1B1B1F] tabular-nums">
-                    Etapa {interruptedInfo.progress.currentStepNumber} de{' '}
-                    {interruptedInfo.progress.totalSteps}
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#E9E7EC] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#162D59] transition-all"
-                    style={{ width: `${Math.max(8, interruptedInfo.progress.percent)}%` }}
-                  />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => navigate(`/diagnostico/${interruptedInfo.session.id}`)}
-                className="w-full h-10 px-4 rounded-[10px] bg-[#F5F3F7] hover:bg-[#EFEDF2] text-[#001840] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <ListChecks className="w-4 h-4" />
-                <span>Continuar diagnóstico</span>
-              </button>
-            </article>
-          ) : (
-            <div className="rounded-[10px] bg-white border border-dashed border-[#C5C6D0] p-6 text-center space-y-2">
-              <p className="text-sm font-semibold text-[#1B1B1F]">Nenhum diagnóstico pausado</p>
-              <p className="text-xs text-[#44464F] leading-relaxed">
-                Se você precisar sair no meio de um atendimento, o progresso fica salvo aqui para
-                retomar do ponto exato.
               </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Quick-Access Main Sectors */}
+      {/* Quick-Access Main Sectors — below the fold */}
       {sectors.length > 0 && (
-        <section className="space-y-3.5">
+        <section className="mt-10 lg:mt-12 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg lg:text-xl font-semibold text-[#1B1B1F]">
+            <h2 className="text-[12px] font-semibold tracking-[0.01em] text-[#44464F]">
               Setores principais
             </h2>
             <button
               type="button"
               onClick={() => navigate('/setores')}
-              className="text-xs font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              className="text-[12px] font-semibold text-[#001840] hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
               Ver todos
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
             {sectors.map((sector) => (
               <button
                 key={sector.id}
                 type="button"
                 onClick={() => navigate(`/setores/${sector.id}`)}
-                className="text-left rounded-[10px] bg-white border border-[#E1E2EC] hover:border-[#001840]/40 p-3.5 flex items-center gap-3 transition-colors cursor-pointer group"
+                className="text-left rounded-[10px] bg-white border border-[#E1E2EC] hover:border-[#001840]/40 p-3 flex items-center gap-2.5 transition-colors cursor-pointer group"
               >
-                <div className="w-9 h-9 rounded-[8px] bg-[#F5F3F7] text-[#001840] flex items-center justify-center shrink-0 group-hover:bg-[#001840] group-hover:text-white transition-colors">
-                  <DynamicIcon name={sector.icon} className="w-[18px] h-[18px]" />
+                <div className="w-8 h-8 rounded-[8px] bg-[#F5F3F7] text-[#001840] flex items-center justify-center shrink-0 group-hover:bg-[#001840] group-hover:text-white transition-colors">
+                  <DynamicIcon name={sector.icon} className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="font-display font-semibold text-sm text-[#1B1B1F] truncate">
+                  <div className="font-semibold text-[13px] text-[#1B1B1F] truncate">
                     {sector.name}
                   </div>
                   <div className="text-[11px] text-[#44464F] truncate">{sector.description}</div>

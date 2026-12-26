@@ -753,6 +753,7 @@ Estas observações registram com precisão o comportamento atual e evitam inter
 | 26/12/2026 | — | \`08f4a0f\` | Trava de diagnóstico em ocorrência resolvida, reescrita automática por IA, "Outro problema" com IA, força de senha e limite/transferência de 3 admins. | 2.1.2, 2.2.5, 2.4.5, 2.6.3, 2.6.6 |
 | 26/12/2026 | **1.0** | \`c4264e0\` | Base de conhecimento curada com 46 soluções confirmadas (offline, API e prompts da IA). **Criação deste manual** com baseline completo: visão geral, público-alvo, guia de uso, 47 RNs, 67 RFs e 19 RNFs. | Todas |
 | 26/12/2026 | **1.1** | *(neste commit)* | Redesign visual completo **Editorial Tech Support** (Google Stitch) em todo o app: paleta `#FAF8FD`/`#001840`, fontes Red Hat Display + Commissioner + Red Hat Mono, sidebar desktop e barra inferior mobile, hero com gradiente animado, roleta vertical de setores no mobile, layouts em 2 colunas no desktop (Início, Histórico e Perfil) e harmonização de todas as telas secundárias preservando 100% das funcionalidades. | 2.1, 2.4.1, 5, 8 |
+| 26/12/2026 | **1.1** | *(neste commit)* | Ajuste de respiro visual da tela Início no mobile, alinhado ao mockup do Stitch: mais espaço vazio acima e abaixo do card principal, card mais enxuto, lista compacta de problemas recentes em um único cartão e bloco “Continuar de onde parei” compacto. | 2.1, 8 |
 | | | | *(próxima alteração — preencher)* | |
 
 ---
