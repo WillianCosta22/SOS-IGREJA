@@ -1255,7 +1255,8 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       expect(pulled.aiRewrittenDescription).toBe('Descrição reescrita de forma clara pela IA.');
       expect(pulled.description).toBe(original.description);
 
-      // Editar o texto original descarta a versão IA desatualizada
+      // Editar o texto original sem IA ativa descarta a versão IA desatualizada
+      setAiFetchForTests(null);
       const edit = await app.inject({
         method: 'PATCH',
         url: '/occurrences/' + aOccId,
@@ -1265,7 +1266,6 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       expect(edit.statusCode).toBe(200);
       expect(edit.json().aiRewrittenDescription).toBeNull();
       expect(edit.json().description).toBe('Microfone sem som durante o louvor (revisado)');
-      setAiFetchForTests(null);
     });
   });
 
@@ -1569,6 +1569,291 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
       const allowed = await pushCancel(volunteerToken, 1);
       expect(allowed.json().results[0].status).toBe('applied');
       expect(allowed.json().results[0].serverRecord.status).toBe('cancelada');
+    });
+  });
+
+
+  describe('Upgrades #2, #3, #4 e #7 — Trava resolvida, Auto-IA, Match de problemas e Limite de 3 admins', () => {
+    it('Item 2: POST /diagnostic-sessions bloqueia iniciar novo diagnóstico em ocorrência já resolvida (400)', async () => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/occurrences',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          churchId: churchAId,
+          sectorId: SEED_IDS.sectors.sonorizacao,
+          problemId: SEED_IDS.problems.microfoneSemSom,
+          description: 'Microfone voltou a funcionar após trocar pilha',
+          status: 'resolvido',
+          resolutionSummary: 'Trocamos a pilha 9V do transmissor.',
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const resolvedOccId = created.json().id as string;
+
+      const blocked = await app.inject({
+        method: 'POST',
+        url: '/diagnostic-sessions',
+        headers: { authorization: 'Bearer ' + tokenChurchA },
+        payload: {
+          occurrenceId: resolvedOccId,
+          procedureId: SEED_IDS.procedures.microfoneSemSom,
+          procedureVersionId: SEED_IDS.versions.microfoneSemSom,
+          currentStepKey: 'verificacao_inicial',
+        },
+      });
+      expect(blocked.statusCode).toBe(400);
+      expect(blocked.json().error.code).toBe('OCCURRENCE_ALREADY_RESOLVED');
+    });
+
+    it('Item 3: POST /occurrences reescreve automaticamente por IA quando ativa e ignora falhas sem bloquear salvamento', async () => {
+      const prevKey = env.GEMINI_API_KEY;
+      env.GEMINI_API_KEY = 'fake-gemini-key-for-auto-rewrite';
+      setAiFetchForTests(async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        rewrittenDescription: 'O teclado apresentou ruído intermitente no canal 5 durante o ensaio.',
+                        rewrittenSolution: null,
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+
+      try {
+        const created = await app.inject({
+          method: 'POST',
+          url: '/occurrences',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            customProblemTitle: 'Ruído no teclado',
+            description: 'teclado chiando no canal 5 na hora do ensaio',
+            status: 'em_andamento',
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        expect(created.json().description).toBe('teclado chiando no canal 5 na hora do ensaio');
+        expect(created.json().aiRewrittenDescription).toBe(
+          'O teclado apresentou ruído intermitente no canal 5 durante o ensaio.',
+        );
+
+        // Se a IA falhar (503), o salvamento ainda funciona normalmente (201)
+        setAiFetchForTests(async () => new Response('Service Unavailable', { status: 503 }));
+        const resilient = await app.inject({
+          method: 'POST',
+          url: '/occurrences',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            customProblemTitle: 'Violão baixo',
+            description: 'violao com volume muito baixo na caixa de retorno',
+            status: 'em_andamento',
+          },
+        });
+        expect(resilient.statusCode).toBe(201);
+        expect(resilient.json().description).toBe('violao com volume muito baixo na caixa de retorno');
+        expect(resilient.json().aiRewrittenDescription).toBeNull();
+      } finally {
+        setAiFetchForTests(null);
+        env.GEMINI_API_KEY = prevKey;
+      }
+    });
+
+    it('Item 4: POST /ai/match-problems casa descrição livre com problemas do catálogo (IA e fallback)', async () => {
+      const prevKey = env.GEMINI_API_KEY;
+      env.GEMINI_API_KEY = 'fake-gemini-key-for-match';
+      setAiFetchForTests(async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        matchedProblems: [
+                          {
+                            problemId: SEED_IDS.problems.microfoneSemSom,
+                            reason: 'Sintoma compatível com falha de sinal de áudio no canal.',
+                            confidence: 'alta',
+                          },
+                          {
+                            problemId: '00000000-0000-0000-0000-000000000000',
+                            reason: 'ID inexistente deve ser filtrado',
+                            confidence: 'baixa',
+                          },
+                        ],
+                        summary: 'Verifique cabo, mute do canal e ganho na mesa.',
+                        immediateSteps: ['Conferir botão MUTE no canal', 'Testar outro cabo P10/XLR'],
+                        caution: null,
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+
+      try {
+        const aiRes = await app.inject({
+          method: 'POST',
+          url: '/ai/match-problems',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            description: 'microfone do púlpito não está saindo som nenhum na caixa',
+          },
+        });
+        expect(aiRes.statusCode).toBe(200);
+        const body = aiRes.json();
+        expect(body.source).toBe('ai');
+        expect(body.matchedProblems.length).toBe(1);
+        expect(body.matchedProblems[0].problemId).toBe(SEED_IDS.problems.microfoneSemSom);
+        expect(body.immediateSteps.length).toBeGreaterThanOrEqual(2);
+
+        // Fallback quando IA está sem chave configurada
+        env.GEMINI_API_KEY = '';
+        setAiFetchForTests(null);
+        const fbRes = await app.inject({
+          method: 'POST',
+          url: '/ai/match-problems',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            description: 'microfone sem som no culto',
+          },
+        });
+        expect(fbRes.statusCode).toBe(200);
+        expect(fbRes.json().source).toBe('fallback');
+        expect(fbRes.json().matchedProblems.length).toBeGreaterThanOrEqual(1);
+      } finally {
+        setAiFetchForTests(null);
+        env.GEMINI_API_KEY = prevKey;
+      }
+    });
+
+    it('Item 7: promoção a admin até 3 por grupo, bloqueio 409 no 4º e transferência atômica', async () => {
+      // Cria igreja dedicada para testar a regra de limite de 3 admins do zero
+      const ownerReg = (await registerAndVerify({
+        name: 'Owner AdminTest',
+        email: 'owner-admintest@test.local',
+        password: 'SenhaForte123!',
+        churchName: 'Igreja Limite Admins',
+      })).json();
+      const ownerToken = ownerReg.accessToken as string;
+      const churchId = ownerReg.churches[0].id as string;
+
+      const u2 = (await registerAndVerify({ name: 'Membro Dois', email: 'membro2-admintest@test.local', password: 'SenhaForte123!' })).json();
+      const u3 = (await registerAndVerify({ name: 'Membro Tres', email: 'membro3-admintest@test.local', password: 'SenhaForte123!' })).json();
+      const u4 = (await registerAndVerify({ name: 'Membro Quatro', email: 'membro4-admintest@test.local', password: 'SenhaForte123!' })).json();
+
+      for (const email of ['membro2-admintest@test.local', 'membro3-admintest@test.local', 'membro4-admintest@test.local']) {
+        const addRes = await app.inject({
+          method: 'POST',
+          url: '/churches/' + churchId + '/members',
+          headers: { authorization: 'Bearer ' + ownerToken },
+          payload: { email, role: 'volunteer' },
+        });
+        expect(addRes.statusCode).toBe(201);
+      }
+
+      // Voluntário não pode promover ninguém (403)
+      const forbidden = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u3.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + u2.accessToken },
+        payload: {},
+      });
+      expect(forbidden.statusCode).toBe(403);
+
+      // Promove 2º admin -> adminCount = 2
+      const p2 = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u2.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + ownerToken },
+        payload: {},
+      });
+      expect(p2.statusCode).toBe(200);
+      expect(p2.json().promoted).toBe(true);
+      expect(p2.json().transferred).toBe(false);
+      expect(p2.json().adminCount).toBe(2);
+
+      // Promove 3º admin -> adminCount = 3
+      const p3 = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u3.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + ownerToken },
+        payload: {},
+      });
+      expect(p3.statusCode).toBe(200);
+      expect(p3.json().adminCount).toBe(3);
+
+      // Tentar promover 4º sem transferFromSelf -> 409 MAX_ADMINS_REACHED
+      const p4Blocked = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u4.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + u2.accessToken },
+        payload: {},
+      });
+      expect(p4Blocked.statusCode).toBe(409);
+      expect(p4Blocked.json().error.code).toBe('MAX_ADMINS_REACHED');
+      expect(p4Blocked.json().error.details.adminCount).toBe(3);
+      expect(p4Blocked.json().error.details.maxAdmins).toBe(3);
+      expect(p4Blocked.json().error.details.canTransfer).toBe(true);
+
+      // Transferência atômica: u2 transfere sua posição de admin para u4
+      const p4Transfer = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u4.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + u2.accessToken },
+        payload: { transferFromSelf: true },
+      });
+      expect(p4Transfer.statusCode).toBe(200);
+      expect(p4Transfer.json().promoted).toBe(true);
+      expect(p4Transfer.json().transferred).toBe(true);
+      expect(p4Transfer.json().adminCount).toBe(3);
+      expect(p4Transfer.json().callerNewRole).toBe('volunteer');
+
+      // Verifica via GET /churches/:id/members
+      const membersRes = await app.inject({
+        method: 'GET',
+        url: '/churches/' + churchId + '/members',
+        headers: { authorization: 'Bearer ' + ownerToken },
+      });
+      expect(membersRes.statusCode).toBe(200);
+      expect(membersRes.json().adminCount).toBe(3);
+      expect(membersRes.json().maxAdmins).toBe(3);
+      const list = membersRes.json().data as Array<{ userId: string; role: string }>;
+      expect(list.find((m) => m.userId === u2.user.id)?.role).toBe('volunteer');
+      expect(list.find((m) => m.userId === u4.user.id)?.role).toBe('admin');
+
+      // u2 não é mais admin -> não pode promover ninguém (403)
+      const u2After = await app.inject({
+        method: 'POST',
+        url: '/churches/' + churchId + '/members/' + u2.user.id + '/promote-admin',
+        headers: { authorization: 'Bearer ' + u2.accessToken },
+        payload: {},
+      });
+      expect(u2After.statusCode).toBe(403);
     });
   });
 

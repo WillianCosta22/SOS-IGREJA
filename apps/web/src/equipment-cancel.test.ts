@@ -17,6 +17,7 @@ import {
   cancelOccurrenceLocal,
   canCancelOccurrenceLocal,
   createOccurrenceLocal,
+  startDiagnosticSessionLocal,
 } from './db/repositories';
 
 const SONO = SEED_IDS.sectors.sonorizacao;
@@ -150,4 +151,26 @@ describe('Cancelamento de ocorrência offline', () => {
     const cancelled = await cancelOccurrenceLocal(occ.id, null, database);
     expect(cancelled.status).toBe('cancelada');
   });
+
+  it('bloqueia iniciar novo diagnóstico em ocorrência já marcada como resolvida', async () => {
+    const database = await freshDb();
+    const occ = await createOccurrenceLocal(
+      {
+        sectorId: SONO,
+        problemId: SEED_IDS.problems.microfoneSemSom,
+        description: 'Problema já resolvido',
+        status: 'resolvido',
+      },
+      database,
+    );
+    const proc = await database.procedures.get(SEED_IDS.procedures.microfoneSemSom);
+    expect(proc).toBeDefined();
+    await expect(
+      startDiagnosticSessionLocal(
+        { procedure: proc!, existingOccurrenceId: occ.id },
+        database,
+      ),
+    ).rejects.toThrow(/resolvida/i);
+  });
+
 });

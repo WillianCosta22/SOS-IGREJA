@@ -349,3 +349,81 @@ export interface RemoteOccurrenceAiFields {
   aiRewrittenAt?: string | null;
   aiModel?: string | null;
 }
+
+export interface AiMatchedProblem {
+  problemId: string;
+  procedureId: string | null;
+  title: string;
+  sectorId: string;
+  sectorName: string;
+  reason: string;
+  confidence: 'alta' | 'media' | 'baixa';
+}
+
+export interface AiMatchProblemsResponse {
+  matchedProblems: AiMatchedProblem[];
+  summary: string;
+  immediateSteps: string[];
+  caution: string | null;
+  source: 'ai' | 'fallback';
+  model: string | null;
+  fallbackReason: string | null;
+}
+
+export function matchProblemsWithAi(input: {
+  churchId: string;
+  sectorId: string;
+  description: string;
+}): Promise<AiMatchProblemsResponse> {
+  return apiRequest<AiMatchProblemsResponse>('/ai/match-problems', {
+    method: 'POST',
+    body: JSON.stringify(input),
+    timeoutMs: 45000,
+  });
+}
+
+// ---------- Membros e administradores da igreja ----------
+
+export interface ChurchMemberDTO {
+  id: string;
+  userId: string;
+  name: string;
+  email?: string;
+  avatarUrl: string | null;
+  role: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface ChurchMembersResponse {
+  data: ChurchMemberDTO[];
+  adminCount: number;
+  maxAdmins: number;
+}
+
+export interface PromoteChurchAdminResponse {
+  promoted: boolean;
+  transferred: boolean;
+  targetRole: string;
+  callerNewRole?: string;
+  adminCount: number;
+  maxAdmins: number;
+}
+
+export function listChurchMembers(churchId: string): Promise<ChurchMembersResponse> {
+  return apiRequest<ChurchMembersResponse>('/churches/' + encodeURIComponent(churchId) + '/members');
+}
+
+export function promoteChurchMemberToAdmin(
+  churchId: string,
+  userId: string,
+  transferFromSelf = false,
+): Promise<PromoteChurchAdminResponse> {
+  return apiRequest<PromoteChurchAdminResponse>(
+    '/churches/' + encodeURIComponent(churchId) + '/members/' + encodeURIComponent(userId) + '/promote-admin',
+    {
+      method: 'POST',
+      body: JSON.stringify({ transferFromSelf }),
+    },
+  );
+}

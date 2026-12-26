@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ImageUploadField } from '../components/ImageUploadField';
+import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
 import {
@@ -539,6 +540,7 @@ export function AccountPage() {
                     placeholder={tab === 'register' ? 'Mínimo 8 caracteres' : 'Sua senha'}
                     className="w-full h-12 px-4 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
                   />
+                  {tab === 'register' && <PasswordStrengthMeter password={password} />}
                 </div>
 
                 {tab === 'register' && (

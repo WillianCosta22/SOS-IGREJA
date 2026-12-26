@@ -365,14 +365,21 @@ export function OccurrenceDetailPage() {
 
         {/* Action buttons — matching prototype screen 6 part 2 */}
         <div className="space-y-2.5 pt-1">
-          <button
-            type="button"
-            onClick={() => void handleTryAnotherProcedure()}
-            className="w-full h-[52px] rounded-xl bg-[#0A58CA] hover:bg-[#084298] text-white font-semibold text-base flex items-center justify-center gap-2 transition cursor-pointer"
-          >
-            <LifeBuoy className="w-4 h-4" />
-            Tentar outro procedimento
-          </button>
+          {occ.status === 'resolvido' ? (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-medium text-[#137333] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Esta ocorrência já foi resolvida — não é necessário tentar outro método.</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleTryAnotherProcedure()}
+              className="w-full h-[52px] rounded-xl bg-[#0A58CA] hover:bg-[#084298] text-white font-semibold text-base flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <LifeBuoy className="w-4 h-4" />
+              Tentar outro procedimento
+            </button>
+          )}
 
           <button
             type="button"

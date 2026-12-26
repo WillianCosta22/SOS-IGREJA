@@ -8,6 +8,7 @@ import {
   type ProcedureDTO,
   type SyncEntityType,
   type SyncOperationType,
+  RESOLVED_OCCURRENCE_NO_RETRY_MESSAGE,
 } from '@sos-igreja/shared';
 import {
   activeChurchScope,
@@ -256,6 +257,9 @@ export async function startDiagnosticSessionLocal(
   if (params.existingOccurrenceId) {
     const found = await database.occurrences.get(params.existingOccurrenceId);
     if (!found || found.churchId !== startScope) throw new Error('Ocorrência não encontrada.');
+    if (found.status === 'resolvido') {
+      throw new Error(RESOLVED_OCCURRENCE_NO_RETRY_MESSAGE);
+    }
     occurrence = found;
   } else {
     occurrence = await createOccurrenceLocal(

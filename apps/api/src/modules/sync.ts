@@ -9,7 +9,9 @@ import { canCancelOccurrence, serializeOccurrenceDates } from './occurrences.js'
 import { resolveEquipmentFields, serializeOccurrenceEquipment } from '../services/equipment.js';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import type { Env } from '../config/env.js';
 import type { DatabaseConnection } from '../db/client.js';
+import { tryAutoRewriteOccurrence } from '../services/ai-auto-rewrite.js';
 import {
   diagnosticAnswers,
   diagnosticSessions,
@@ -25,7 +27,7 @@ function normalizeStatus(value: unknown): string {
   return STATUS_SET.has(s) ? s : 'em_andamento';
 }
 
-export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnection): void {
+export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnection, env: Env): void {
   const { db } = conn;
 
   app.post('/sync/push', {
@@ -124,7 +126,10 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
                 serverSeq: seq,
               })
               .returning();
-            const resObj = { serverVersion: 1, serverSeq: seq };
+            const finalInserted = inserted[0]
+              ? await tryAutoRewriteOccurrence(conn, env, inserted[0], request.log)
+              : undefined;
+            const resObj = { serverVersion: 1, serverSeq: finalInserted?.serverSeq ?? seq };
             await db.insert(syncOperations).values({
               churchId: input.churchId,
               userId: user.sub,
@@ -143,7 +148,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               entityId: op.entityId,
               status: 'applied',
               ...resObj,
-              serverRecord: inserted[0] ? serializeOccurrenceDates(inserted[0]) : undefined,
+              serverRecord: finalInserted ? serializeOccurrenceDates(finalInserted) : undefined,
             });
             continue;
           }
@@ -259,7 +264,16 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               .where(eq(occurrences.id, op.entityId))
               .returning();
 
-            const resObj = { serverVersion: newVersion, serverSeq: seq };
+            const syncTextChanged =
+              op.operation !== 'delete' &&
+              ((p.description !== undefined && String(p.description) !== existing.description) ||
+                (p.resolutionSummary !== undefined &&
+                  (p.resolutionSummary ? String(p.resolutionSummary) : null) !== (existing.resolutionSummary ?? null)));
+            const finalUpdated =
+              updated[0] && syncTextChanged
+                ? await tryAutoRewriteOccurrence(conn, env, updated[0], request.log)
+                : updated[0];
+            const resObj = { serverVersion: newVersion, serverSeq: finalUpdated?.serverSeq ?? seq };
             await db.insert(syncOperations).values({
               churchId: input.churchId,
               userId: user.sub,
@@ -278,7 +292,7 @@ export function registerSyncRoutes(app: FastifyInstance, conn: DatabaseConnectio
               entityId: op.entityId,
               status: 'applied',
               ...resObj,
-              serverRecord: updated[0] ? serializeOccurrenceDates(updated[0]) : undefined,
+              serverRecord: finalUpdated ? serializeOccurrenceDates(finalUpdated) : undefined,
             });
             continue;
           }

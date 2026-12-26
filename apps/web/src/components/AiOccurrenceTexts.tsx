@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { db, type LocalOccurrence } from '../db/local-db';
 import { ApiError, rewriteOccurrenceWithAi } from '../services/api';
@@ -14,6 +14,7 @@ export function AiOccurrenceTexts({ occ }: { occ: LocalOccurrence }) {
   const [showOriginal, setShowOriginal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const autoAttemptedRef = useRef<Set<string>>(new Set());
 
   const rewrittenDescription = occ.aiRewrittenDescription?.trim() || '';
   const rewrittenSolution = occ.aiRewrittenSolution?.trim() || '';
@@ -21,6 +22,40 @@ export function AiOccurrenceTexts({ occ }: { occ: LocalOccurrence }) {
   const hasOriginalText = Boolean(occ.description?.trim() || occ.resolutionSummary?.trim());
   const showingImproved = hasRewrite && !showOriginal;
   const canUseAi = isOnline && Boolean(profile.activeChurchId) && occ.churchId === profile.activeChurchId;
+  const hasEnoughTextForAuto =
+    (occ.description?.trim().length ?? 0) >= 8 || (occ.resolutionSummary?.trim().length ?? 0) >= 8;
+
+  // Reescrita automática por padrão ao abrir uma ocorrência sincronizada que ainda não tem versão de IA.
+  useEffect(() => {
+    if (!canUseAi || hasRewrite || !hasEnoughTextForAuto || occ.syncStatus !== 'synced') return;
+    const attemptKey = `${occ.id}:${occ.version}`;
+    if (autoAttemptedRef.current.has(attemptKey)) return;
+    autoAttemptedRef.current.add(attemptKey);
+
+    let cancelled = false;
+    setLoading(true);
+    rewriteOccurrenceWithAi(occ.id)
+      .then(async (res) => {
+        if (cancelled) return;
+        const o = res.occurrence;
+        await db.occurrences.update(occ.id, {
+          aiRewrittenDescription: o.aiRewrittenDescription ?? null,
+          aiRewrittenSolution: o.aiRewrittenSolution ?? null,
+          aiRewrittenAt: o.aiRewrittenAt ?? null,
+          aiModel: o.aiModel ?? null,
+        });
+      })
+      .catch(() => {
+        // Falha silenciosa na tentativa automática: o texto original segue visível normalmente.
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canUseAi, hasRewrite, hasEnoughTextForAuto, occ.id, occ.version, occ.syncStatus]);
 
   async function handleRewrite() {
     setError('');

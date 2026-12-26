@@ -172,8 +172,8 @@ export async function buildApp(conn: DatabaseConnection, env: Env): Promise<Fast
   registerAuthRoutes(app, conn, env);
   registerChurchRoutes(app, conn);
   registerCatalogRoutes(app, conn);
-  registerOccurrenceRoutes(app, conn);
-  registerSyncRoutes(app, conn);
+  registerOccurrenceRoutes(app, conn, env);
+  registerSyncRoutes(app, conn, env);
   registerAdminRoutes(app, conn);
   registerAiRoutes(app, conn, env);
 

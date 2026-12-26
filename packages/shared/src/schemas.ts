@@ -469,3 +469,19 @@ export const cancelOccurrenceSchema = z.object({
   reason: z.string().trim().max(500).nullable().optional(),
 });
 export type CancelOccurrenceInput = z.infer<typeof cancelOccurrenceSchema>;
+
+export const promoteChurchAdminSchema = z.object({
+  transferFromSelf: z.boolean().optional().default(false),
+});
+export type PromoteChurchAdminInput = z.infer<typeof promoteChurchAdminSchema>;
+
+export const aiMatchProblemsSchema = z.object({
+  churchId: uuidSchema,
+  sectorId: uuidSchema,
+  description: z
+    .string()
+    .trim()
+    .min(5, 'Descreva o problema com pelo menos 5 caracteres.')
+    .max(1500, 'A descrição pode ter no máximo 1500 caracteres.'),
+});
+export type AiMatchProblemsInput = z.infer<typeof aiMatchProblemsSchema>;

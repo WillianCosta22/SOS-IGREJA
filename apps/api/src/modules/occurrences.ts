@@ -7,9 +7,11 @@ import {
   CANCEL_OCCURRENCE_FORBIDDEN_MESSAGE,
   OCCURRENCE_CANCEL_MANAGER_ROLES,
   OCCURRENCE_STATUSES,
+  RESOLVED_OCCURRENCE_NO_RETRY_MESSAGE,
 } from '@sos-igreja/shared';
 import { and, asc, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import type { Env } from '../config/env.js';
 import type { DatabaseConnection } from '../db/client.js';
 import {
   diagnosticAnswers,
@@ -18,6 +20,7 @@ import {
   occurrences,
 } from '../db/schema.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
+import { tryAutoRewriteOccurrence } from '../services/ai-auto-rewrite.js';
 import { resolveEquipmentFields, serializeOccurrenceEquipment } from '../services/equipment.js';
 import type { ChurchRole } from '@sos-igreja/shared';
 
@@ -63,7 +66,7 @@ function staleRewriteReset(
   return { aiRewrittenDescription: null, aiRewrittenSolution: null, aiRewrittenAt: null, aiModel: null };
 }
 
-export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseConnection): void {
+export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseConnection, env: Env): void {
   const { db } = conn;
 
   app.get('/occurrences', {
@@ -165,7 +168,8 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       serverSeq: evtSeq,
     });
 
-    reply.code(201).send(serializeOccurrenceDates(occ));
+    const finalOcc = await tryAutoRewriteOccurrence(conn, env, occ, request.log);
+    reply.code(201).send(serializeOccurrenceDates(finalOcc));
   });
 
   app.get('/occurrences/:id', {
@@ -302,7 +306,13 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
       serverSeq: evtSeq,
     });
 
-    return serializeOccurrenceDates(occ);
+    const textChanged =
+      (input.description !== undefined && input.description !== existing.description) ||
+      (input.resolutionSummary !== undefined && (input.resolutionSummary ?? null) !== (existing.resolutionSummary ?? null));
+    const finalOcc = textChanged
+      ? await tryAutoRewriteOccurrence(conn, env, occ, request.log)
+      : occ;
+    return serializeOccurrenceDates(finalOcc);
   });
 
   // --- Cancelar ocorrência ---
@@ -369,6 +379,9 @@ export function registerOccurrenceRoutes(app: FastifyInstance, conn: DatabaseCon
     const occ = occRows[0];
     if (!occ) throw new AppError(404, 'OCCURRENCE_NOT_FOUND', 'Ocorrência não encontrada.');
     await requireChurchAccess(db, user, occ.churchId);
+    if (occ.status === 'resolvido') {
+      throw new AppError(400, 'OCCURRENCE_ALREADY_RESOLVED', RESOLVED_OCCURRENCE_NO_RETRY_MESSAGE);
+    }
 
     const seq = await conn.nextServerSeq();
     const inserted = await db

@@ -1,3 +1,4 @@
+import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -183,6 +184,7 @@ export function ResetPasswordPage() {
                   placeholder="Mínimo 8 caracteres"
                   className="w-full h-12 px-4 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
                 />
+                  <PasswordStrengthMeter password={newPassword} />
               </div>
 
               <div className="space-y-1.5">

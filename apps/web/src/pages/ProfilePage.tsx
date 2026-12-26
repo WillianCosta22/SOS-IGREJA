@@ -1,4 +1,4 @@
-import { CHURCH_ROLE_LABELS, type ChurchRole } from '@sos-igreja/shared';
+import { CHURCH_ADMIN_ROLES, CHURCH_ROLE_LABELS, MAX_CHURCH_ADMINS, type ChurchRole } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -22,7 +22,13 @@ import { ImageUploadField } from '../components/ImageUploadField';
 import { ConnectivityBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db } from '../db/local-db';
-import { apiRequest } from '../services/api';
+import {
+  ApiError,
+  apiRequest,
+  listChurchMembers,
+  promoteChurchMemberToAdmin,
+  type ChurchMemberDTO,
+} from '../services/api';
 import { resolveConflictLocal } from '../services/sync';
 import { formatDateTimeBr } from '../utils/format';
 
@@ -60,6 +66,7 @@ interface PendingJoinRequest {
 }
 
 const LEADER_ROLES = new Set(['owner', 'admin', 'leader']);
+const ADMIN_ROLES = new Set<string>(CHURCH_ADMIN_ROLES);
 
 export function ProfilePage() {
   const {
@@ -86,6 +93,14 @@ export function ProfilePage() {
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [requestActionId, setRequestActionId] = useState<string | null>(null);
   const [requestFeedback, setRequestFeedback] = useState('');
+  const [members, setMembers] = useState<ChurchMemberDTO[]>([]);
+  const [adminCount, setAdminCount] = useState(0);
+  const [maxAdmins, setMaxAdmins] = useState(MAX_CHURCH_ADMINS);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [promotingUserId, setPromotingUserId] = useState<string | null>(null);
+  const [transferCandidate, setTransferCandidate] = useState<ChurchMemberDTO | null>(null);
+  const [memberFeedback, setMemberFeedback] = useState('');
+  const [memberError, setMemberError] = useState('');
 
   const conflicts = useLiveQuery(
     () => db.syncConflicts.filter((c) => !c.resolved).toArray(),
@@ -101,6 +116,29 @@ export function ProfilePage() {
     profile.mode === 'authenticated' &&
     Boolean(profile.activeChurchId) &&
     (LEADER_ROLES.has(profile.activeChurchRole ?? '') || profile.isPlatformAdmin);
+
+  const canManageAdmins =
+    profile.mode === 'authenticated' &&
+    Boolean(profile.activeChurchId) &&
+    (ADMIN_ROLES.has(profile.activeChurchRole ?? '') || profile.isPlatformAdmin);
+
+  const loadChurchMembers = useCallback(async () => {
+    if (!canManageAdmins || !profile.activeChurchId || !isOnline) {
+      setMembers([]);
+      return;
+    }
+    setLoadingMembers(true);
+    try {
+      const res = await listChurchMembers(profile.activeChurchId);
+      setMembers(res.data);
+      setAdminCount(res.adminCount);
+      setMaxAdmins(res.maxAdmins);
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, [canManageAdmins, profile.activeChurchId, isOnline]);
 
   const loadPendingRequests = useCallback(async () => {
     if (!canManageChurch || !profile.activeChurchId || !isOnline) {
@@ -158,6 +196,67 @@ export function ProfilePage() {
   useEffect(() => {
     void loadPendingRequests();
   }, [loadPendingRequests]);
+
+  useEffect(() => {
+    void loadChurchMembers();
+  }, [loadChurchMembers]);
+
+  async function refreshMeAndMembers() {
+    try {
+      const me = await apiRequest<MeResponse>('/users/me');
+      const activeChurch = me.churches.find((c) => c.id === profile.activeChurchId);
+      if (activeChurch) {
+        await updateProfile({
+          activeChurchRole: activeChurch.role,
+          churchName: activeChurch.name,
+          activeChurchLogoUrl: activeChurch.logoUrl ?? null,
+        });
+      }
+    } catch {
+      // ignore
+    }
+    await loadChurchMembers();
+  }
+
+  async function handlePromoteMember(member: ChurchMemberDTO, transferFromSelf: boolean) {
+    if (!profile.activeChurchId) return;
+    setMemberError('');
+    setMemberFeedback('');
+
+    // Se já atingiu o limite de 3 admins e ainda não confirmou transferência, abre aviso de transferência.
+    if (!transferFromSelf && adminCount >= maxAdmins) {
+      setTransferCandidate(member);
+      return;
+    }
+
+    setPromotingUserId(member.userId);
+    try {
+      const res = await promoteChurchMemberToAdmin(
+        profile.activeChurchId,
+        member.userId,
+        transferFromSelf,
+      );
+      setTransferCandidate(null);
+      if (res.transferred) {
+        setMemberFeedback(
+          `Sua posição de administrador foi transferida para ${member.name}. Você agora é voluntário neste grupo.`,
+        );
+      } else {
+        setMemberFeedback(`${member.name} agora é administrador do grupo.`);
+      }
+      await refreshMeAndMembers();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'MAX_ADMINS_REACHED') {
+        setTransferCandidate(member);
+      } else {
+        setMemberError(
+          err instanceof ApiError ? err.message : 'Não foi possível promover este membro agora.',
+        );
+      }
+    } finally {
+      setPromotingUserId(null);
+    }
+  }
 
   async function handleAvatarChange(nextAvatar: string | null) {
     if (profile.mode === 'authenticated') {
@@ -327,18 +426,19 @@ export function ProfilePage() {
               Salvar alterações
             </button>
 
-            <div className="flex flex-col sm:flex-row gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => navigate('/conta')}
-                className="flex-1 h-11 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm cursor-pointer"
+                className="w-full h-12 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0F172A] font-semibold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
+                <Building2 className="w-4 h-4" />
                 {profile.activeChurchId ? 'Trocar ou buscar igreja' : 'Buscar ou criar igreja'}
               </button>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="px-4 h-11 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full h-12 px-4 rounded-xl bg-white border border-red-200 text-red-700 hover:bg-red-50 font-semibold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 Sair
@@ -523,6 +623,153 @@ export function ProfilePage() {
                           Recusar
                         </button>
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Membros e administradores do grupo (root/admin, limite de 3 admins) */}
+        {canManageAdmins && (
+          <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#0A58CA]" />
+                <h2 className="font-bold text-base text-[#0F172A]">
+                  Membros e administradores do grupo
+                </h2>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#EAF2FC] text-[#0A58CA]">
+                {adminCount} de {maxAdmins} admins
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Administradores podem aprovar novos membros, editar a logo da igreja, cancelar
+              ocorrências e gerenciar a equipe. Cada grupo pode ter no máximo {maxAdmins}{' '}
+              administradores.
+            </p>
+
+            {memberFeedback && (
+              <p className="text-xs font-semibold text-[#137333] bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                {memberFeedback}
+              </p>
+            )}
+            {memberError && (
+              <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+                {memberError}
+              </p>
+            )}
+
+            {transferCandidate && (
+              <div className="rounded-xl bg-amber-50 border-2 border-amber-300 p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-[#0F172A]">
+                      Limite de {maxAdmins} administradores atingido
+                    </h3>
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      Este grupo já atingiu o limite máximo de {maxAdmins} administradores. Se você
+                      continuar, sua posição de administrador será transferida para{' '}
+                      <strong>{transferCandidate.name}</strong> e você passará a ser membro comum.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    disabled={promotingUserId === transferCandidate.userId}
+                    onClick={() => void handlePromoteMember(transferCandidate, true)}
+                    className="flex-1 h-10 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-semibold text-xs cursor-pointer"
+                  >
+                    {promotingUserId === transferCandidate.userId
+                      ? 'Transferindo...'
+                      : 'Transferir minha posição de admin'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransferCandidate(null)}
+                    className="h-10 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isOnline ? (
+              <p className="text-xs text-slate-500">
+                Conecte-se à internet para gerenciar os membros e administradores do grupo.
+              </p>
+            ) : loadingMembers && members.length === 0 ? (
+              <p className="text-xs text-slate-500">Carregando membros...</p>
+            ) : members.length === 0 ? (
+              <p className="text-xs text-slate-500">Nenhum membro encontrado neste grupo.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {members.map((m) => {
+                  const isAdminMember = ADMIN_ROLES.has(m.role);
+                  const isSelf = m.userId === profile.userId;
+                  const mRoleLabel =
+                    m.role in CHURCH_ROLE_LABELS
+                      ? CHURCH_ROLE_LABELS[m.role as ChurchRole]
+                      : m.role;
+                  const busy = promotingUserId === m.userId;
+                  return (
+                    <div
+                      key={m.id}
+                      className="rounded-xl bg-[#F7F9FC] border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-[#EAF2FC] border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                          {m.avatarUrl ? (
+                            <img
+                              src={m.avatarUrl}
+                              alt={m.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-xs font-bold text-[#102A4C]">
+                              {m.name.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-[#0F172A] truncate">
+                              {m.name}
+                              {isSelf ? ' (você)' : ''}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isAdminMember
+                                  ? 'bg-[#0A58CA] text-white'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {isAdminMember ? `Admin (${mRoleLabel})` : mRoleLabel}
+                            </span>
+                          </div>
+                          {m.email && (
+                            <div className="text-xs text-slate-500 truncate">{m.email}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isAdminMember && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handlePromoteMember(m, false)}
+                          className="h-9 px-3.5 rounded-xl bg-white border border-[#0A58CA]/40 hover:bg-[#EAF2FC] text-[#0A58CA] font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          {busy ? 'Promovendo...' : 'Tornar admin'}
+                        </button>
+                      )}
                     </div>
                   );
                 })}

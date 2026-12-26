@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import {
+  CHURCH_ADMIN_ROLES,
+  MAX_CHURCH_ADMINS,
   addChurchMemberSchema,
+  promoteChurchAdminSchema,
   churchSearchQuerySchema,
   createChurchSchema,
   createJoinRequestSchema,
@@ -8,7 +11,7 @@ import {
   updateChurchMemberSchema,
   updateChurchSchema,
 } from '@sos-igreja/shared';
-import { and, asc, desc, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { DatabaseConnection } from '../db/client.js';
 import { auditLogs, churches, churchJoinRequests, churchMemberships, users } from '../db/schema.js';
@@ -215,12 +218,20 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
     };
   });
 
+  const ADMIN_ROLE_SET = new Set<string>(CHURCH_ADMIN_ROLES);
+  const ROLE_SORT_ORDER: Record<string, number> = { owner: 0, admin: 1, leader: 2, volunteer: 3 };
+
   app.get('/churches/:id/members', {
-    schema: { tags: ['Igrejas'], summary: 'Listar membros de uma igreja autorizada' },
+    schema: { tags: ['Igrejas'], summary: 'Listar membros ativos e contagem de administradores da igreja' },
   }, async (request, reply) => {
     const user = await requireAuth(request, reply);
     const { id } = request.params as { id: string };
-    await requireChurchAccess(db, user, id, ['owner', 'admin', 'leader']);
+    const access = await requireChurchAccess(db, user, id);
+    const canSeeEmail =
+      access.role === 'platform_admin' ||
+      access.role === 'owner' ||
+      access.role === 'admin' ||
+      access.role === 'leader';
 
     const rows = await db
       .select({
@@ -235,10 +246,30 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
       })
       .from(churchMemberships)
       .innerJoin(users, eq(users.id, churchMemberships.userId))
-      .where(eq(churchMemberships.churchId, id));
+      .where(and(eq(churchMemberships.churchId, id), eq(churchMemberships.isActive, true)));
+
+    const sorted = [...rows].sort((a, b) => {
+      const ra = ROLE_SORT_ORDER[a.role] ?? 9;
+      const rb = ROLE_SORT_ORDER[b.role] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return a.name.localeCompare(b.name, 'pt-BR');
+    });
+
+    const adminCount = sorted.filter((r) => ADMIN_ROLE_SET.has(r.role)).length;
 
     return {
-      data: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+      data: sorted.map((r) => ({
+        id: r.id,
+        userId: r.userId,
+        name: r.name,
+        ...(canSeeEmail ? { email: r.email } : {}),
+        avatarUrl: r.avatarUrl,
+        role: r.role,
+        isActive: r.isActive,
+        createdAt: r.createdAt.toISOString(),
+      })),
+      adminCount,
+      maxAdmins: MAX_CHURCH_ADMINS,
     };
   });
 
@@ -318,6 +349,136 @@ export function registerChurchRoutes(app: FastifyInstance, conn: DatabaseConnect
 
     if (!updated[0]) throw new AppError(404, 'MEMBER_NOT_FOUND', 'Membro não encontrado.');
     return { member: updated[0] };
+  });
+
+  app.post('/churches/:churchId/members/:userId/promote-admin', {
+    schema: {
+      tags: ['Igrejas'],
+      summary: 'Promover membro a administrador do grupo (máximo 3; permite transferir sua própria posição)',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    const { churchId, userId: targetUserId } = request.params as { churchId: string; userId: string };
+    await requireChurchAccess(db, user, churchId, ['owner', 'admin']);
+    const input = promoteChurchAdminSchema.parse(request.body ?? {});
+
+    const result = await db.transaction(async (tx) => {
+      const targetRows = await tx
+        .select()
+        .from(churchMemberships)
+        .where(
+          and(
+            eq(churchMemberships.churchId, churchId),
+            eq(churchMemberships.userId, targetUserId),
+            eq(churchMemberships.isActive, true),
+          ),
+        );
+      const target = targetRows[0];
+      if (!target) {
+        throw new AppError(404, 'MEMBER_NOT_FOUND', 'Membro ativo não encontrado neste grupo.');
+      }
+      if (ADMIN_ROLE_SET.has(target.role)) {
+        throw new AppError(400, 'ALREADY_ADMIN', 'Este membro já é administrador do grupo.');
+      }
+
+      const activeAdmins = await tx
+        .select({
+          id: churchMemberships.id,
+          userId: churchMemberships.userId,
+          role: churchMemberships.role,
+        })
+        .from(churchMemberships)
+        .where(
+          and(
+            eq(churchMemberships.churchId, churchId),
+            eq(churchMemberships.isActive, true),
+            inArray(churchMemberships.role, [...CHURCH_ADMIN_ROLES]),
+          ),
+        );
+      const adminCount = activeAdmins.length;
+      const now = new Date();
+
+      if (adminCount < MAX_CHURCH_ADMINS) {
+        await tx
+          .update(churchMemberships)
+          .set({ role: 'admin', updatedAt: now })
+          .where(eq(churchMemberships.id, target.id));
+
+        await tx.insert(auditLogs).values({
+          actorUserId: user.sub,
+          churchId,
+          action: 'church_member.promoted_admin',
+          entityType: 'church_membership',
+          entityId: target.id,
+          metadata: { targetUserId, newRole: 'admin' },
+        });
+
+        return {
+          promoted: true,
+          transferred: false,
+          targetRole: 'admin' as const,
+          adminCount: adminCount + 1,
+          maxAdmins: MAX_CHURCH_ADMINS,
+        };
+      }
+
+      if (!input.transferFromSelf) {
+        throw new AppError(
+          409,
+          'MAX_ADMINS_REACHED',
+          `Cada grupo pode ter no máximo ${MAX_CHURCH_ADMINS} administradores. Se desejar continuar, você transferirá sua posição de administrador para este membro.`,
+          { adminCount, maxAdmins: MAX_CHURCH_ADMINS, canTransfer: true },
+        );
+      }
+
+      const callerAdmin = activeAdmins.find((a) => a.userId === user.sub);
+      if (!callerAdmin) {
+        throw new AppError(
+          400,
+          'CANNOT_TRANSFER_WITHOUT_ADMIN_ROLE',
+          'Apenas um administrador atual deste grupo pode transferir sua própria posição.',
+        );
+      }
+
+      // Se quem transfere for o único 'owner', transfere o papel 'owner' para o novo admin.
+      const otherOwners = activeAdmins.filter((a) => a.role === 'owner' && a.userId !== user.sub);
+      const newTargetRole = callerAdmin.role === 'owner' && otherOwners.length === 0 ? 'owner' : 'admin';
+
+      await tx
+        .update(churchMemberships)
+        .set({ role: 'volunteer', updatedAt: now })
+        .where(eq(churchMemberships.id, callerAdmin.id));
+
+      await tx
+        .update(churchMemberships)
+        .set({ role: newTargetRole, updatedAt: now })
+        .where(eq(churchMemberships.id, target.id));
+
+      await tx.insert(auditLogs).values({
+        actorUserId: user.sub,
+        churchId,
+        action: 'church_member.transferred_admin',
+        entityType: 'church_membership',
+        entityId: target.id,
+        metadata: {
+          fromUserId: user.sub,
+          toUserId: targetUserId,
+          targetNewRole: newTargetRole,
+          callerNewRole: 'volunteer',
+        },
+      });
+
+      return {
+        promoted: true,
+        transferred: true,
+        targetRole: newTargetRole,
+        callerNewRole: 'volunteer' as const,
+        adminCount,
+        maxAdmins: MAX_CHURCH_ADMINS,
+      };
+    });
+
+    return result;
   });
 
   // ---------- Join Requests (Solicitações de entrada) ----------

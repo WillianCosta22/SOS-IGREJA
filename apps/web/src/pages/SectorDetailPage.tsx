@@ -1,13 +1,17 @@
 import { occurrenceDisplayTitle } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   ArrowLeft,
   ChevronRight,
   ChevronsRight,
   History,
   Info,
+  Loader2,
   PlayCircle,
+  PlusCircle,
   Search,
+  Sparkles,
   Wrench,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -17,14 +21,20 @@ import { OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db, filterRecordsForActiveScope } from '../db/local-db';
 import { computeSectorInsights, startDiagnosticSessionLocal } from '../db/repositories';
+import { ApiError, matchProblemsWithAi, type AiMatchProblemsResponse } from '../services/api';
 import { formatRelativeTime } from '../utils/format';
 
 export function SectorDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { profile } = useApp();
+  const { profile, isOnline } = useApp();
   const [problemSearch, setProblemSearch] = useState('');
   const [showPicker, setShowPicker] = useState(false);
+  const [showOtherForm, setShowOtherForm] = useState(false);
+  const [otherDescription, setOtherDescription] = useState('');
+  const [matchingAi, setMatchingAi] = useState(false);
+  const [matchError, setMatchError] = useState('');
+  const [matchResult, setMatchResult] = useState<AiMatchProblemsResponse | null>(null);
 
   const sector = useLiveQuery(() => (id ? db.sectors.get(id) : undefined), [id]);
   const equipment = useLiveQuery(
@@ -42,6 +52,9 @@ export function SectorDetailPage() {
     [id],
     [],
   );
+  const allSectors = useLiveQuery(() => db.sectors.toArray(), [], []);
+  const allProblems = useLiveQuery(() => db.problems.toArray(), [], []);
+  const allProcedures = useLiveQuery(() => db.procedures.toArray(), [], []);
   const sectorOccurrences = useLiveQuery(
     () => (id ? db.occurrences.where('sectorId').equals(id).toArray() : []),
     [id],
@@ -97,10 +110,12 @@ export function SectorDetailPage() {
       .filter((s) => s.occurrenceId === occId && (s.status === 'em_andamento' || s.status === 'interrompido'))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 
-  async function handleStartProcedure(problemId: string, existingOccId?: string) {
-    const proc = procedures.find((p) => p.problemId === problemId);
+  async function handleStartProcedure(problemId: string, existingOccId?: string, targetSectorId?: string) {
+    const proc =
+      procedures.find((p) => p.problemId === problemId) ??
+      allProcedures.find((p) => p.problemId === problemId);
     if (!proc) {
-      navigate(`/ocorrencias/nova?sectorId=${sector!.id}&problemId=${problemId}`);
+      navigate(`/ocorrencias/nova?sectorId=${targetSectorId ?? sector!.id}&problemId=${problemId}`);
       return;
     }
     const { session } = await startDiagnosticSessionLocal({
@@ -108,6 +123,81 @@ export function SectorDetailPage() {
       existingOccurrenceId: existingOccId,
     });
     navigate(`/diagnostico/${session.id}`);
+  }
+
+  function runOfflineMatch(desc: string): AiMatchProblemsResponse {
+    const norm = (s: string) =>
+      s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const tokens = norm(desc)
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3);
+    const sectorNameMap = new Map(allSectors.map((s) => [s.id, s.name]));
+    const procMap = new Map(allProcedures.map((pr) => [pr.problemId, pr.id]));
+    const scored = allProblems
+      .map((p) => {
+        const hay = norm([p.title, p.description, ...p.keywords].join(' '));
+        let score = p.sectorId === sector!.id ? 2 : 0;
+        for (const t of tokens) {
+          if (hay.includes(t)) score += 3;
+        }
+        return { p, score };
+      })
+      .filter((x) => x.score >= 3)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+
+    return {
+      matchedProblems: scored.map(({ p, score }) => ({
+        problemId: p.id,
+        procedureId: procMap.get(p.id) ?? null,
+        title: p.title,
+        sectorId: p.sectorId,
+        sectorName: sectorNameMap.get(p.sectorId) ?? sector!.name,
+        reason:
+          p.sectorId === sector!.id
+            ? 'Palavras-chave semelhantes neste setor.'
+            : `Problema semelhante encontrado no setor ${sectorNameMap.get(p.sectorId) ?? 'outro setor'}.`,
+        confidence: score >= 8 ? 'alta' : score >= 5 ? 'media' : 'baixa',
+      })),
+      summary:
+        scored.length > 0
+          ? 'Modo offline: encontramos procedimentos parecidos no catálogo local.'
+          : 'Modo offline: não encontramos um procedimento exato. Você pode registrar a ocorrência diretamente.',
+      immediateSteps: [],
+      caution: null,
+      source: 'fallback',
+      model: null,
+      fallbackReason: 'Sem conexão com a internet no momento.',
+    };
+  }
+
+  async function handleMatchOtherProblem() {
+    const trimmed = otherDescription.trim();
+    if (trimmed.length < 5) {
+      setMatchError('Descreva o problema com pelo menos 5 caracteres.');
+      return;
+    }
+    setMatchError('');
+    setMatchingAi(true);
+    try {
+      if (isOnline && profile.activeChurchId) {
+        const res = await matchProblemsWithAi({
+          churchId: profile.activeChurchId,
+          sectorId: sector!.id,
+          description: trimmed,
+        });
+        setMatchResult(res);
+      } else {
+        setMatchResult(runOfflineMatch(trimmed));
+      }
+    } catch (err) {
+      setMatchResult(runOfflineMatch(trimmed));
+      if (err instanceof ApiError) {
+        setMatchError(err.message);
+      }
+    } finally {
+      setMatchingAi(false);
+    }
   }
 
   async function handleResumePending(occId: string, problemId: string | null) {
@@ -196,7 +286,158 @@ export function SectorDetailPage() {
                     <ChevronRight className="w-4 h-4 text-[#0A58CA] shrink-0" />
                   </button>
                 ))}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOtherForm((v) => !v);
+                    setMatchError('');
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 p-3 rounded-xl border text-left text-sm font-semibold transition cursor-pointer ${
+                    showOtherForm
+                      ? 'border-[#0A58CA] bg-[#EAF2FC] text-[#0A58CA]'
+                      : 'border-dashed border-[#0A58CA]/50 bg-[#F7FAFF] hover:border-[#0A58CA] hover:bg-[#EAF2FC]/50 text-[#0A58CA]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    Outro problema (descrever para a IA)
+                  </span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
               </div>
+
+              {showOtherForm && (
+                <div className="mt-2 rounded-xl bg-[#F7FAFF] border border-[#C7DCF7] p-4 space-y-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="other-problem-desc"
+                      className="block text-xs font-bold text-[#102A4C]"
+                    >
+                      Descreva o problema que está acontecendo
+                    </label>
+                    <textarea
+                      id="other-problem-desc"
+                      rows={3}
+                      value={otherDescription}
+                      onChange={(e) => setOtherDescription(e.target.value)}
+                      placeholder="Ex.: o som do teclado tá chiando quando ligo no canal 5"
+                      className="w-full p-3 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A58CA]/30"
+                    />
+                  </div>
+
+                  {matchError && (
+                    <p className="text-xs font-semibold text-red-700">{matchError}</p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={matchingAi}
+                    onClick={() => void handleMatchOtherProblem()}
+                    className="w-full h-11 rounded-xl bg-[#102A4C] hover:bg-[#1a3d6e] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    {matchingAi ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    {matchingAi
+                      ? 'Analisando com IA...'
+                      : 'Analisar com IA e buscar procedimentos parecidos'}
+                  </button>
+
+                  {matchResult && (
+                    <div className="pt-2 border-t border-[#C7DCF7] space-y-3">
+                      {matchResult.matchedProblems.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold uppercase tracking-wide text-[#0A58CA]">
+                            Procedimentos parecidos no sistema
+                          </p>
+                          {matchResult.matchedProblems.map((m) => (
+                            <div
+                              key={m.problemId}
+                              className="rounded-xl bg-white border border-slate-200 p-3 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-sm font-bold text-[#0F172A]">{m.title}</div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Setor: {m.sectorName}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                    m.confidence === 'alta'
+                                      ? 'bg-emerald-100 text-[#137333]'
+                                      : m.confidence === 'media'
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {m.confidence === 'alta'
+                                    ? 'Alta correspondência'
+                                    : m.confidence === 'media'
+                                      ? 'Média correspondência'
+                                      : 'Relacionado'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-600 leading-snug">{m.reason}</p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleStartProcedure(m.problemId, undefined, m.sectorId)
+                                }
+                                className="w-full h-9 rounded-lg bg-[#0A58CA] hover:bg-[#084298] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <Wrench className="w-3.5 h-3.5" />
+                                Iniciar este diagnóstico
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#102A4C]">
+                          <Sparkles className="w-3.5 h-3.5 text-[#0A58CA]" />
+                          {matchResult.source === 'ai' ? 'Sugestão imediata da IA' : 'Análise rápida'}
+                        </div>
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {matchResult.summary}
+                        </p>
+                        {matchResult.immediateSteps.length > 0 && (
+                          <ol className="list-decimal list-inside space-y-1 text-xs text-slate-700">
+                            {matchResult.immediateSteps.map((step, idx) => (
+                              <li key={idx} className="leading-snug">
+                                {step}
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                        {matchResult.caution && (
+                          <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-xs text-amber-800 flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                            <span>{matchResult.caution}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/ocorrencias/nova?sectorId=${encodeURIComponent(sector.id)}&description=${encodeURIComponent(otherDescription.trim())}`,
+                          )
+                        }
+                        className="w-full h-10 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-[#102A4C] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <PlusCircle className="w-4 h-4" />
+                        Registrar ocorrência com esta descrição
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>

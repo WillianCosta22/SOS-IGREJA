@@ -127,3 +127,9 @@ export type NetworkSyncIndicator = (typeof NETWORK_SYNC_INDICATORS)[number];
 export const CATALOG_SCHEMA_VERSION = 1;
 export const DEFAULT_SAFETY_NOTICE =
   'ATENÇÃO: Em caso de cheiro de queimado, fumaça, faíscas, choque elétrico, cabo desencapado ou equipamento danificado, interrompa o procedimento imediatamente, desligue a energia se for seguro e procure assistência técnica qualificada. Nunca abra equipamentos energizados.';
+
+export const MAX_CHURCH_ADMINS = 3;
+export const CHURCH_ADMIN_ROLES = ['owner', 'admin'] as const;
+
+export const RESOLVED_OCCURRENCE_NO_RETRY_MESSAGE =
+  'Esta ocorrência já foi marcada como resolvida e não permite iniciar um novo método de diagnóstico.';

@@ -44,6 +44,10 @@ export function setAiFetchForTests(fn: AiFetch | null): void {
   fetchOverride = fn;
 }
 
+export function isAiFetchOverrideSet(): boolean {
+  return fetchOverride !== null;
+}
+
 export interface HistoryCase {
   sectorName: string | null;
   title: string;
@@ -52,6 +56,29 @@ export interface HistoryCase {
 }
 
 export interface TroubleshootingSuggestion {
+  summary: string;
+  immediateSteps: string[];
+  caution: string | null;
+}
+
+
+export interface CatalogProblemCandidate {
+  problemId: string;
+  procedureId: string | null;
+  title: string;
+  description: string;
+  sectorId: string;
+  sectorName: string;
+}
+
+export interface AiMatchedProblemItem {
+  problemId: string;
+  reason: string;
+  confidence: 'alta' | 'media' | 'baixa';
+}
+
+export interface AiProblemMatchResult {
+  matchedProblems: AiMatchedProblemItem[];
   summary: string;
   immediateSteps: string[];
   caution: string | null;
@@ -288,6 +315,80 @@ export class GeminiAiService {
     return {
       rewrittenDescription: rewrittenDescription || input.description,
       rewrittenSolution: rewrittenSolution || null,
+      model,
+    };
+  }
+
+  async matchProblemsAndSuggest(input: {
+    sectorName: string | null;
+    description: string;
+    candidates: CatalogProblemCandidate[];
+    ownChurchHistory: HistoryCase[];
+    anonymizedCommunityHistory: HistoryCase[];
+  }): Promise<AiProblemMatchResult & { model: string }> {
+    const systemPrompt = [
+      'Você é o assistente técnico do SOS Igreja, ajudando voluntários a identificar qual procedimento do sistema melhor corresponde ao problema relatado.',
+      'Responda SEMPRE em português do Brasil, de forma simples, direta e prática.',
+      'Analise o relato do usuário e escolha entre 1 e 3 problemas MAIS PARECIDOS da lista "PROBLEMAS DO CATÁLOGO" fornecida.',
+      'Use EXATAMENTE os valores de "problemId" fornecidos na lista. Nunca invente um problemId.',
+      'Se nenhum problema do catálogo for parecido, retorne "matchedProblems": [].',
+      'Além disso, dê um diagnóstico curto e de 3 a 5 passos imediatos que o voluntário já pode testar agora.',
+      'Nunca invente nomes de igrejas, pessoas ou dados pessoais.',
+      'Responda SOMENTE com um objeto JSON no formato:',
+      '{"matchedProblems": [{"problemId": "uuid", "reason": "por que este procedimento ajuda", "confidence": "alta" | "media" | "baixa"}], "summary": "diagnóstico curto", "immediateSteps": ["passo 1", "passo 2"], "caution": "alerta opcional ou null"}',
+    ].join('\n');
+
+    const fmtCandidate = (c: CatalogProblemCandidate, i: number) =>
+      `${i + 1}. problemId=${c.problemId} | Setor: ${c.sectorName} | Título: ${c.title} | Descrição: ${c.description}`;
+    const fmtHistory = (c: HistoryCase, i: number) =>
+      `${i + 1}. [Setor: ${c.sectorName ?? 'não informado'}] Problema: ${c.title}\n   Relato: ${c.description || '(sem descrição)'}\n   Solução: ${c.solution || '(sem solução)'}`;
+
+    const userPrompt = [
+      `SETOR SELECIONADO: ${input.sectorName ?? 'não informado'}`,
+      `RELATO DO USUÁRIO: ${input.description}`,
+      '',
+      'PROBLEMAS DO CATÁLOGO (escolha apenas IDs desta lista):',
+      input.candidates.length > 0 ? input.candidates.map(fmtCandidate).join('\n') : '(nenhum)',
+      '',
+      'HISTÓRICO DA PRÓPRIA IGREJA:',
+      input.ownChurchHistory.length > 0 ? input.ownChurchHistory.map(fmtHistory).join('\n') : '(nenhum)',
+      '',
+      'CASOS ANÔNIMOS DE OUTRAS IGREJAS:',
+      input.anonymizedCommunityHistory.length > 0
+        ? input.anonymizedCommunityHistory.map(fmtHistory).join('\n')
+        : '(nenhum)',
+    ].join('\n');
+
+    const { data, model } = await this.generateJson(systemPrompt, userPrompt);
+    const obj = (data ?? {}) as Record<string, unknown>;
+    const rawMatches = Array.isArray(obj.matchedProblems) ? obj.matchedProblems : [];
+    const matchedProblems: AiMatchedProblemItem[] = [];
+    for (const item of rawMatches.slice(0, 3)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const problemId = asString(rec.problemId);
+      if (!problemId) continue;
+      const rawConf = asString(rec.confidence).toLowerCase();
+      const confidence: 'alta' | 'media' | 'baixa' =
+        rawConf === 'alta' ? 'alta' : rawConf === 'baixa' ? 'baixa' : 'media';
+      matchedProblems.push({
+        problemId,
+        reason: asString(rec.reason) || 'Procedimento relacionado ao sintoma informado.',
+        confidence,
+      });
+    }
+
+    const summary = asString(obj.summary);
+    const immediateSteps = Array.isArray(obj.immediateSteps)
+      ? obj.immediateSteps.map(asString).filter(Boolean).slice(0, 5)
+      : [];
+    const caution = asString(obj.caution);
+
+    return {
+      matchedProblems,
+      summary: summary || 'Analisamos seu relato e selecionamos os procedimentos mais parecidos.',
+      immediateSteps,
+      caution: caution && caution.toLowerCase() !== 'null' ? caution : null,
       model,
     };
   }

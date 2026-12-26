@@ -1,4 +1,5 @@
 import {
+  aiMatchProblemsSchema,
   aiSuggestSchema,
   type AiRelatedOccurrence,
   type AiSuggestionResponse,
@@ -7,8 +8,8 @@ import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Env } from '../config/env.js';
 import type { DatabaseConnection } from '../db/client.js';
-import { churches, occurrences, problems, sectors, users } from '../db/schema.js';
-import { AiServiceError, DEFAULT_GEMINI_MODEL, GeminiAiService, type HistoryCase } from '../services/ai.js';
+import { churches, occurrences, problems, procedures, sectors, users } from '../db/schema.js';
+import { AiServiceError, DEFAULT_GEMINI_MODEL, GeminiAiService, type CatalogProblemCandidate, type HistoryCase } from '../services/ai.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
 
 const STOPWORDS = new Set([
@@ -362,5 +363,247 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
         aiRewrittenAt: out.aiRewrittenAt ? out.aiRewrittenAt.toISOString() : null,
       },
     };
+  });
+
+  app.post('/ai/match-problems', {
+    schema: {
+      tags: ['IA'],
+      summary: 'Analisar descrição livre do usuário, casar com problemas parecidos do catálogo e sugerir passos imediatos',
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply);
+    checkUserRateLimit(user.sub);
+    const input = aiMatchProblemsSchema.parse(request.body);
+    await requireChurchAccess(db, user, input.churchId);
+
+    const [sectorRows, problemRows, procedureRows, ownRows, commRows, userNames] = await Promise.all([
+      db.select({ id: sectors.id, name: sectors.name }).from(sectors).where(eq(sectors.isActive, true)),
+      db
+        .select({
+          id: problems.id,
+          sectorId: problems.sectorId,
+          title: problems.title,
+          description: problems.description,
+          keywords: problems.keywords,
+          frequencyScore: problems.frequencyScore,
+        })
+        .from(problems)
+        .where(eq(problems.isActive, true)),
+      db
+        .select({
+          id: procedures.id,
+          problemId: procedures.problemId,
+        })
+        .from(procedures)
+        .where(and(eq(procedures.isActive, true), isNull(procedures.deletedAt))),
+      db
+        .select({
+          id: occurrences.id,
+          churchId: occurrences.churchId,
+          sectorId: occurrences.sectorId,
+          sectorName: sectors.name,
+          problemTitle: problems.title,
+          customProblemTitle: occurrences.customProblemTitle,
+          equipmentLabel: occurrences.equipmentLabel,
+          equipmentName: occurrences.equipmentName,
+          description: occurrences.description,
+          status: occurrences.status,
+          resolutionSummary: occurrences.resolutionSummary,
+          occurredAt: occurrences.occurredAt,
+          churchName: churches.name,
+        })
+        .from(occurrences)
+        .innerJoin(churches, eq(churches.id, occurrences.churchId))
+        .leftJoin(sectors, eq(sectors.id, occurrences.sectorId))
+        .leftJoin(problems, eq(problems.id, occurrences.problemId))
+        .where(
+          and(
+            eq(occurrences.churchId, input.churchId),
+            isNull(occurrences.deletedAt),
+            ne(occurrences.status, 'cancelada'),
+          ),
+        )
+        .orderBy(desc(occurrences.occurredAt))
+        .limit(80),
+      db
+        .select({
+          id: occurrences.id,
+          churchId: occurrences.churchId,
+          sectorId: occurrences.sectorId,
+          sectorName: sectors.name,
+          problemTitle: problems.title,
+          customProblemTitle: occurrences.customProblemTitle,
+          equipmentLabel: occurrences.equipmentLabel,
+          equipmentName: occurrences.equipmentName,
+          description: occurrences.description,
+          status: occurrences.status,
+          resolutionSummary: occurrences.resolutionSummary,
+          occurredAt: occurrences.occurredAt,
+          churchName: churches.name,
+        })
+        .from(occurrences)
+        .innerJoin(churches, eq(churches.id, occurrences.churchId))
+        .leftJoin(sectors, eq(sectors.id, occurrences.sectorId))
+        .leftJoin(problems, eq(problems.id, occurrences.problemId))
+        .where(
+          and(
+            ne(occurrences.churchId, input.churchId),
+            eq(occurrences.status, 'resolvido'),
+            isNull(occurrences.deletedAt),
+          ),
+        )
+        .orderBy(desc(occurrences.occurredAt))
+        .limit(80),
+      db.select({ name: users.name }).from(users).limit(150),
+    ]);
+
+    const sectorMap = new Map(sectorRows.map((s) => [s.id, s.name]));
+    const procByProblem = new Map<string, string>();
+    for (const pr of procedureRows) {
+      if (!procByProblem.has(pr.problemId)) procByProblem.set(pr.problemId, pr.id);
+    }
+
+    const descTokens = normalize(input.description)
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+    const keywords = keywordsOf(input.description);
+
+    const scoredProblems = problemRows
+      .map((p) => {
+        const hay = normalize([p.title, p.description, ...(p.keywords ?? [])].join(' '));
+        let score = 0;
+        if (p.sectorId === input.sectorId) score += 2;
+        for (const tk of descTokens) {
+          if (hay.includes(tk)) score += 3;
+        }
+        for (const kw of p.keywords ?? []) {
+          const nkw = normalize(kw);
+          if (nkw.length >= 3 && normalize(input.description).includes(nkw)) score += 4;
+        }
+        return {
+          problem: p,
+          score,
+          sectorName: sectorMap.get(p.sectorId) ?? 'Setor',
+          procedureId: procByProblem.get(p.id) ?? null,
+        };
+      })
+      .sort((a, b) => b.score - a.score || b.problem.frequencyScore - a.problem.frequencyScore);
+
+    const catalogById = new Map(scoredProblems.map((x) => [x.problem.id, x]));
+
+    // Candidatos enviados à IA: todos do setor selecionado + melhores de outros setores (até 25).
+    const sameSector = scoredProblems.filter((x) => x.problem.sectorId === input.sectorId);
+    const otherTop = scoredProblems.filter((x) => x.problem.sectorId !== input.sectorId).slice(0, 12);
+    const aiCandidates: CatalogProblemCandidate[] = [...sameSector, ...otherTop].slice(0, 25).map((x) => ({
+      problemId: x.problem.id,
+      procedureId: x.procedureId,
+      title: x.problem.title,
+      description: x.problem.description,
+      sectorId: x.problem.sectorId,
+      sectorName: x.sectorName,
+    }));
+
+    const fallbackMatches = scoredProblems
+      .filter((x) => x.score >= 3)
+      .slice(0, 3)
+      .map((x) => ({
+        problemId: x.problem.id,
+        procedureId: x.procedureId,
+        title: x.problem.title,
+        sectorId: x.problem.sectorId,
+        sectorName: x.sectorName,
+        reason:
+          x.problem.sectorId === input.sectorId
+            ? 'Palavras-chave semelhantes neste setor.'
+            : `Problema semelhante encontrado no setor ${x.sectorName}.`,
+        confidence: (x.score >= 8 ? 'alta' : x.score >= 5 ? 'media' : 'baixa') as 'alta' | 'media' | 'baixa',
+      }));
+
+    const topOwn = rankCandidates(ownRows, input.sectorId, keywords, 4);
+    const topComm = rankCandidates(commRows, input.sectorId, keywords, 4);
+    const allNamesToRedact = [
+      ...new Set([...commRows.map((r) => r.churchName), ...userNames.map((u) => u.name)]),
+    ];
+    const toOwnCase = (r: CandidateRow): HistoryCase => ({
+      sectorName: r.sectorName,
+      title: titleOf(r),
+      description: sanitizeText(r.description),
+      solution: r.resolutionSummary ? sanitizeText(r.resolutionSummary) : null,
+    });
+    const toAnonCase = (r: CandidateRow): HistoryCase => ({
+      sectorName: r.sectorName,
+      title: sanitizeText(titleOf(r), allNamesToRedact),
+      description: sanitizeText(r.description, allNamesToRedact),
+      solution: r.resolutionSummary ? sanitizeText(r.resolutionSummary, allNamesToRedact) : null,
+    });
+
+    if (!ai.enabled) {
+      return {
+        matchedProblems: fallbackMatches,
+        summary:
+          fallbackMatches.length > 0
+            ? 'Encontramos procedimentos parecidos no catálogo com base na sua descrição.'
+            : 'Não encontramos um procedimento exato no catálogo, mas você pode registrar esta ocorrência diretamente.',
+        immediateSteps: [],
+        caution: null,
+        source: 'fallback' as const,
+        model: null,
+        fallbackReason: fallbackReasonText('not_configured'),
+      };
+    }
+
+    try {
+      const result = await ai.service().matchProblemsAndSuggest({
+        sectorName: sectorMap.get(input.sectorId) ?? null,
+        description: input.description,
+        candidates: aiCandidates,
+        ownChurchHistory: topOwn.map(toOwnCase),
+        anonymizedCommunityHistory: topComm.map(toAnonCase),
+      });
+
+      // Valida todos os IDs retornados pela IA contra o catálogo real do banco.
+      const seen = new Set<string>();
+      const validMatches = result.matchedProblems
+        .map((m) => {
+          const found = catalogById.get(m.problemId);
+          if (!found || seen.has(m.problemId)) return null;
+          seen.add(m.problemId);
+          return {
+            problemId: found.problem.id,
+            procedureId: found.procedureId,
+            title: found.problem.title,
+            sectorId: found.problem.sectorId,
+            sectorName: found.sectorName,
+            reason: m.reason,
+            confidence: m.confidence,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      return {
+        matchedProblems: validMatches.length > 0 ? validMatches : fallbackMatches,
+        summary: result.summary,
+        immediateSteps: result.immediateSteps,
+        caution: result.caution,
+        source: 'ai' as const,
+        model: result.model,
+        fallbackReason: null,
+      };
+    } catch (err) {
+      const reason = err instanceof AiServiceError ? err.reason : 'error';
+      request.log.warn({ reason }, 'IA indisponível em /ai/match-problems; retornando fallback local');
+      return {
+        matchedProblems: fallbackMatches,
+        summary:
+          fallbackMatches.length > 0
+            ? 'A IA está indisponível agora, mas encontramos procedimentos parecidos no catálogo.'
+            : 'A IA está indisponível no momento. Você pode registrar a ocorrência com esta descrição.',
+        immediateSteps: [],
+        caution: null,
+        source: 'fallback' as const,
+        model: null,
+        fallbackReason: fallbackReasonText(reason),
+      };
+    }
   });
 }
