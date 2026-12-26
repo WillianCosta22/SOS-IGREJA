@@ -1,4 +1,4 @@
-import { occurrenceDisplayTitle } from '@sos-igreja/shared';
+import { occurrenceDisplayTitle, searchCuratedKnowledge, type CuratedKnowledgeCase } from '@sos-igreja/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -17,6 +17,7 @@ import {
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { DynamicIcon } from '../components/Icons';
+import { CuratedKnowledgeCard, CuratedKnowledgeSection } from '../components/CuratedKnowledgeSection';
 import { OccurrenceStatusBadge } from '../components/StatusBadge';
 import { useApp } from '../context/AppContext';
 import { db, filterRecordsForActiveScope } from '../db/local-db';
@@ -35,6 +36,7 @@ export function SectorDetailPage() {
   const [matchingAi, setMatchingAi] = useState(false);
   const [matchError, setMatchError] = useState('');
   const [matchResult, setMatchResult] = useState<AiMatchProblemsResponse | null>(null);
+  const [curatedMatches, setCuratedMatches] = useState<CuratedKnowledgeCase[]>([]);
 
   const sector = useLiveQuery(() => (id ? db.sectors.get(id) : undefined), [id]);
   const equipment = useLiveQuery(
@@ -63,6 +65,11 @@ export function SectorDetailPage() {
   const occurrences = useMemo(
     () => filterRecordsForActiveScope(sectorOccurrences, profile),
     [sectorOccurrences, profile],
+  );
+  const curatedCases = useLiveQuery(() => db.curatedKnowledge.toArray(), [], []);
+  const sectorCuratedCases = useMemo(
+    () => (sector ? curatedCases.filter((c) => c.sectorSlug === sector.slug) : []),
+    [curatedCases, sector],
   );
   const allSessions = useLiveQuery(() => db.diagnosticSessions.toArray(), [], []);
   const sessions = useMemo(
@@ -179,6 +186,8 @@ export function SectorDetailPage() {
     }
     setMatchError('');
     setMatchingAi(true);
+    // Soluções confirmadas da base curada local (funciona offline e complementa a IA)
+    setCuratedMatches(searchCuratedKnowledge(trimmed, sector!.slug, curatedCases, { limit: 3 }));
     try {
       if (isOnline && profile.activeChurchId) {
         const res = await matchProblemsWithAi({
@@ -422,6 +431,20 @@ export function SectorDetailPage() {
                         )}
                       </div>
 
+                      {curatedMatches.length > 0 && (
+                        <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#137333]">
+                            <Wrench className="w-3.5 h-3.5" />
+                            Soluções confirmadas da comunidade parecidas
+                          </div>
+                          <div className="space-y-2">
+                            {curatedMatches.map((item) => (
+                              <CuratedKnowledgeCard key={item.id} item={item} compact />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       <button
                         type="button"
                         onClick={() =>
@@ -605,6 +628,9 @@ export function SectorDetailPage() {
             })}
           </div>
         </section>
+
+        {/* Base de conhecimento curada: soluções confirmadas da comunidade */}
+        <CuratedKnowledgeSection cases={sectorCuratedCases} />
 
         {/* Sector History */}
         {insights && insights.recentHistory.length > 0 && (

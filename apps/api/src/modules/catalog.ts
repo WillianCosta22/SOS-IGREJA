@@ -13,6 +13,8 @@ import {
   sectors,
 } from '../db/schema.js';
 import { AppError } from '../utils/authz.js';
+import { curatedKnowledgeQuerySchema } from '@sos-igreja/shared';
+import { filterCuratedKnowledge, loadCuratedKnowledge, resolveSectorSlug } from '../services/knowledge.js';
 
 export async function loadProcedureVersionsWithDetails(
   db: DatabaseConnection['db'],
@@ -250,6 +252,23 @@ export function registerCatalogRoutes(app: FastifyInstance, conn: DatabaseConnec
       .orderBy(asc(equipmentCatalog.sortOrder), asc(equipmentCatalog.name));
     return {
       data: rows.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
+    };
+  });
+
+
+  app.get('/knowledge', {
+    schema: { tags: ['Catálogo'], summary: 'Base de conhecimento curada: problemas reais com solução confirmada (filtro por setor e busca)' },
+  }, async (request) => {
+    const q = curatedKnowledgeQuerySchema.parse(request.query ?? {});
+    const all = await loadCuratedKnowledge(db);
+    const sectorSlug = await resolveSectorSlug(db, q.sector);
+    const data = filterCuratedKnowledge(all, sectorSlug, q.q);
+    return {
+      data,
+      total: data.length,
+      totalAvailable: all.length,
+      sector: sectorSlug,
+      query: q.q ?? null,
     };
   });
 

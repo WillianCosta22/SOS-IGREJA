@@ -1,4 +1,5 @@
 import {
+  CURATED_WEB_KNOWLEDGE,
   SEED_EQUIPMENT,
   SEED_EQUIPMENT_CATALOG,
   SEED_PROBLEMS,
@@ -9,6 +10,7 @@ import { eq } from 'drizzle-orm';
 import type { DatabaseConnection } from './client.js';
 import {
   equipment,
+  curatedKnowledgeCases,
   equipmentCatalog,
   problems,
   procedureOptions,
@@ -19,6 +21,45 @@ import {
   users,
 } from './schema.js';
 import { hashPassword } from '../utils/security.js';
+
+
+/**
+ * Base de conhecimento curada (0006). A migração só consegue inserir quando os setores já existem
+ * (bancos já em uso, como o Neon); em bancos novos os setores entram no seed, então repetimos aqui
+ * o upsert idempotente por slug.
+ */
+export async function seedCuratedKnowledge(conn: DatabaseConnection): Promise<void> {
+  const { db } = conn;
+  const sectorRows = await db.select({ id: sectors.id, slug: sectors.slug }).from(sectors);
+  const idBySlug = new Map(sectorRows.map((s) => [s.slug, s.id]));
+  for (const c of CURATED_WEB_KNOWLEDGE) {
+    const sectorId = idBySlug.get(c.sectorSlug);
+    if (!sectorId) continue;
+    const values = {
+      id: c.id,
+      slug: c.slug,
+      sectorId,
+      title: c.title,
+      problemSummary: c.problemSummary,
+      steps: c.steps,
+      tips: c.tips,
+      equipmentKeywords: c.equipmentKeywords,
+      keywords: c.keywords,
+      severity: c.severity,
+      sourceName: c.sourceName,
+      sourceUrl: c.sourceUrl,
+      sortOrder: c.sortOrder,
+      isActive: true,
+    };
+    await db
+      .insert(curatedKnowledgeCases)
+      .values(values)
+      .onConflictDoUpdate({
+        target: curatedKnowledgeCases.slug,
+        set: { ...values, updatedAt: new Date() },
+      });
+  }
+}
 
 export async function seedCatalog(conn: DatabaseConnection): Promise<void> {
   const { db } = conn;
@@ -168,6 +209,7 @@ export async function seedCatalog(conn: DatabaseConnection): Promise<void> {
       }
     }
   }
+  await seedCuratedKnowledge(conn);
 }
 
 export async function seedBootstrapAdmin(

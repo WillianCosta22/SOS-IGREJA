@@ -7,6 +7,7 @@ import type {
   SyncEntityType,
   SyncPushResponse,
 } from '@sos-igreja/shared';
+import type { CuratedKnowledgeCase } from '@sos-igreja/shared';
 import {
   db,
   generateUuid,
@@ -67,6 +68,7 @@ async function executeSync(
       ? false
       : await checkCatalogUpdates(database).catch(() => false);
     await refreshEquipmentCatalog(database);
+    await refreshCuratedKnowledge(database);
     return {
       status: 'unauthenticated',
       pushedCount: 0,
@@ -214,6 +216,7 @@ async function executeSync(
       ? false
       : await checkCatalogUpdates(database).catch(() => false);
     await refreshEquipmentCatalog(database);
+    await refreshCuratedKnowledge(database);
 
     await database.meta.put({ key: 'lastSyncAt', value: new Date().toISOString() });
 
@@ -431,6 +434,27 @@ export async function refreshEquipmentCatalog(database: SosIgrejaDatabase = db):
     const items = res.catalog ?? res.data ?? [];
     if (!Array.isArray(items) || items.length === 0) return false;
     await database.equipmentCatalog.bulkPut(items);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Atualiza a base de conhecimento curada a partir da API (mantém a base local se falhar ou estiver offline). */
+export async function refreshCuratedKnowledge(database: SosIgrejaDatabase = db): Promise<boolean> {
+  try {
+    const res = await apiRequest<{ data?: CuratedKnowledgeCase[] }>('/knowledge', { skipAuth: true });
+    const items = res.data ?? [];
+    if (!Array.isArray(items) || items.length === 0) return false;
+    const valid = items.filter(
+      (c) => c && typeof c.id === 'string' && typeof c.slug === 'string' && Array.isArray(c.steps) && c.steps.length > 0,
+    );
+    if (valid.length === 0) return false;
+    await database.transaction('rw', database.curatedKnowledge, async () => {
+      await database.curatedKnowledge.clear();
+      await database.curatedKnowledge.bulkPut(valid);
+    });
+    await database.meta.put({ key: 'curatedKnowledgeUpdatedAt', value: new Date().toISOString() });
     return true;
   } catch {
     return false;

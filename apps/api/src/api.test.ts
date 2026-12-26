@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { SEED_EQUIPMENT_CATALOG, SEED_IDS } from '@sos-igreja/shared';
+import { CURATED_WEB_KNOWLEDGE, SEED_EQUIPMENT_CATALOG, SEED_IDS } from '@sos-igreja/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
@@ -9,7 +9,7 @@ import { seedBootstrapAdmin, seedCatalog } from './db/seed-lib.js';
 import { getLastCapturedEmailCode } from './services/mailer.js';
 import { setAiFetchForTests } from './services/ai.js';
 import { authEmailTokens, users } from './db/schema.js';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincronização', () => {
   let conn: DatabaseConnection;
@@ -1854,6 +1854,92 @@ describe('SOS Igreja API — Integração, Segurança, Multi-Igreja e Sincroniza
         payload: {},
       });
       expect(u2After.statusCode).toBe(403);
+    });
+  });
+
+
+  describe('Base de conhecimento curada (upgrade #1)', () => {
+    it('a migração 0006 cria e popula curated_knowledge_cases com 46 casos de forma idempotente', async () => {
+      const mig = await conn.db.execute(sql`SELECT version FROM schema_migrations WHERE version = '0006_curated_knowledge_base.sql'`);
+      expect(mig.rows).toHaveLength(1);
+      const count = await conn.db.execute(sql`SELECT count(*)::int AS n FROM curated_knowledge_cases`);
+      expect(Number((count.rows[0] as { n: number }).n)).toBe(46);
+      // Reexecutar o SQL da migração não duplica registros
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const { fileURLToPath } = await import('node:url');
+      const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'db', 'migrations', '0006_curated_knowledge_base.sql');
+      await conn.executeRawSql(fs.readFileSync(file, 'utf-8'));
+      const again = await conn.db.execute(sql`SELECT count(*)::int AS n FROM curated_knowledge_cases`);
+      expect(Number((again.rows[0] as { n: number }).n)).toBe(46);
+    });
+
+    it('GET /knowledge lista, filtra por setor (slug ou id) e busca por texto', async () => {
+      const all = await app.inject({ method: 'GET', url: '/knowledge' });
+      expect(all.statusCode).toBe(200);
+      expect(all.json().data).toHaveLength(46);
+      expect(all.json().totalAvailable).toBe(46);
+      for (const c of all.json().data as Array<{ steps: string[]; sourceUrl: string }>) {
+        expect(c.steps.length).toBeGreaterThan(0);
+        expect(c.sourceUrl.startsWith('https://')).toBe(true);
+      }
+
+      const bySlug = await app.inject({ method: 'GET', url: '/knowledge?sector=projecao' });
+      expect(bySlug.json().data).toHaveLength(8);
+      expect((bySlug.json().data as Array<{ sectorSlug: string }>).every((c) => c.sectorSlug === 'projecao')).toBe(true);
+
+      const byId = await app.inject({ method: 'GET', url: '/knowledge?sector=' + SEED_IDS.sectors.redes });
+      expect(byId.json().data).toHaveLength(7);
+
+      const search = await app.inject({ method: 'GET', url: '/knowledge?q=' + encodeURIComponent('microfone sem fio cortando') });
+      expect(search.statusCode).toBe(200);
+      expect(search.json().data.length).toBeGreaterThan(0);
+      expect(search.json().data[0].slug).toBe('microfone-sem-fio-falhando-antenas-receptor');
+
+      const none = await app.inject({ method: 'GET', url: '/knowledge?q=xyzzyqwk' });
+      expect(none.json().data).toHaveLength(0);
+      expect(CURATED_WEB_KNOWLEDGE).toHaveLength(46);
+    });
+
+    it('POST /ai/suggest e /ai/match-problems enviam soluções confirmadas da base curada ao Gemini', async () => {
+      const prevKey = env.GEMINI_API_KEY;
+      env.GEMINI_API_KEY = 'test-gemini-key';
+      setAiFetchForTests(mockFetch);
+      try {
+        promptsSent.length = 0;
+        const res = await app.inject({
+          method: 'POST',
+          url: '/ai/suggest',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            description: 'microfone sem fio falhando e cortando em alguns pontos do palco',
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(promptsSent).toHaveLength(1);
+        expect(promptsSent[0]!).toContain('BASE DE CONHECIMENTO CURADA');
+        expect(promptsSent[0]!).toContain('Microfone sem fio falhando ou cortando');
+
+        promptsSent.length = 0;
+        const match = await app.inject({
+          method: 'POST',
+          url: '/ai/match-problems',
+          headers: { authorization: 'Bearer ' + tokenChurchA },
+          payload: {
+            churchId: churchAId,
+            sectorId: SEED_IDS.sectors.sonorizacao,
+            description: 'microfone sem fio falhando e cortando em alguns pontos do palco',
+          },
+        });
+        expect(match.statusCode).toBe(200);
+        expect(promptsSent).toHaveLength(1);
+        expect(promptsSent[0]!).toContain('BASE DE CONHECIMENTO CURADA');
+        expect(promptsSent[0]!).toContain('Solução confirmada');
+      } finally {
+        env.GEMINI_API_KEY = prevKey;
+      }
     });
   });
 

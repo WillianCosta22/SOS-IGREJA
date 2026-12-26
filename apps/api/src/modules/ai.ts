@@ -11,6 +11,7 @@ import type { DatabaseConnection } from '../db/client.js';
 import { churches, occurrences, problems, procedures, sectors, users } from '../db/schema.js';
 import { AiServiceError, DEFAULT_GEMINI_MODEL, GeminiAiService, type CatalogProblemCandidate, type HistoryCase } from '../services/ai.js';
 import { AppError, requireAuth, requireChurchAccess } from '../utils/authz.js';
+import { loadCuratedKnowledge, topCuratedKnowledgeForPrompt } from '../services/knowledge.js';
 
 const STOPWORDS = new Set([
   'para', 'pela', 'pelo', 'pelos', 'pelas', 'como', 'quando', 'onde', 'esta', 'este', 'isso', 'esse', 'essa',
@@ -190,9 +191,11 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
 
     const sectorId = input.sectorId ?? null;
     let sectorName: string | null = null;
+    let sectorSlug: string | null = null;
     if (sectorId) {
-      const s = await db.select({ name: sectors.name }).from(sectors).where(eq(sectors.id, sectorId));
+      const s = await db.select({ name: sectors.name, slug: sectors.slug }).from(sectors).where(eq(sectors.id, sectorId));
       sectorName = s[0]?.name ?? null;
+      sectorSlug = s[0]?.slug ?? null;
     }
 
     const title = (input.title ?? '').trim();
@@ -258,6 +261,13 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
       };
     };
 
+    const curatedForSuggest = topCuratedKnowledgeForPrompt(
+      await loadCuratedKnowledge(db),
+      [title, description, equipmentName].filter(Boolean).join(' '),
+      sectorSlug,
+      3,
+    );
+
     if (!ai.enabled) return fallback('not_configured');
 
     try {
@@ -268,6 +278,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
         description,
         ownChurchHistory,
         anonymizedCommunityHistory: communityHistory,
+        curatedKnowledge: curatedForSuggest,
       });
       const response: AiSuggestionResponse = {
         aiConfigured: true,
@@ -377,7 +388,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
     await requireChurchAccess(db, user, input.churchId);
 
     const [sectorRows, problemRows, procedureRows, ownRows, commRows, userNames] = await Promise.all([
-      db.select({ id: sectors.id, name: sectors.name }).from(sectors).where(eq(sectors.isActive, true)),
+      db.select({ id: sectors.id, name: sectors.name, slug: sectors.slug }).from(sectors).where(eq(sectors.isActive, true)),
       db
         .select({
           id: problems.id,
@@ -458,6 +469,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
     ]);
 
     const sectorMap = new Map(sectorRows.map((s) => [s.id, s.name]));
+    const sectorSlugMap = new Map(sectorRows.map((s) => [s.id, s.slug]));
     const procByProblem = new Map<string, string>();
     for (const pr of procedureRows) {
       if (!procByProblem.has(pr.problemId)) procByProblem.set(pr.problemId, pr.id);
@@ -537,6 +549,13 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
       solution: r.resolutionSummary ? sanitizeText(r.resolutionSummary, allNamesToRedact) : null,
     });
 
+    const curatedForMatch = topCuratedKnowledgeForPrompt(
+      await loadCuratedKnowledge(db),
+      input.description,
+      sectorSlugMap.get(input.sectorId) ?? null,
+      3,
+    );
+
     if (!ai.enabled) {
       return {
         matchedProblems: fallbackMatches,
@@ -559,6 +578,7 @@ export function registerAiRoutes(app: FastifyInstance, conn: DatabaseConnection,
         candidates: aiCandidates,
         ownChurchHistory: topOwn.map(toOwnCase),
         anonymizedCommunityHistory: topComm.map(toAnonCase),
+        curatedKnowledge: curatedForMatch,
       });
 
       // Valida todos os IDs retornados pela IA contra o catálogo real do banco.

@@ -55,6 +55,29 @@ export interface HistoryCase {
   solution: string | null;
 }
 
+/** Caso da base de conhecimento curada (problema real com solução confirmada). */
+export interface CuratedPromptCase {
+  sectorSlug: string;
+  title: string;
+  problemSummary: string;
+  steps: string[];
+  tips: string[];
+  sourceName: string;
+}
+
+function formatCuratedCases(cases: CuratedPromptCase[] | undefined): string[] {
+  if (!cases || cases.length === 0) return [];
+  return [
+    '',
+    'BASE DE CONHECIMENTO CURADA (problemas reais relatados por outras equipes técnicas, com solução confirmada):',
+    ...cases.map((c, i) => {
+      const steps = c.steps.slice(0, 5).map((st, j) => `     ${j + 1}) ${st}`).join('\n');
+      const tip = c.tips.length > 0 ? `\n     Dica: ${c.tips[0]}` : '';
+      return `${i + 1}. [Setor: ${c.sectorSlug}] ${c.title}\n   Sintomas: ${c.problemSummary}\n   Solução confirmada:\n${steps}${tip}\n   Fonte: ${c.sourceName}`;
+    }),
+  ];
+}
+
 export interface TroubleshootingSuggestion {
   summary: string;
   immediateSteps: string[];
@@ -228,11 +251,13 @@ export class GeminiAiService {
     equipmentName?: string | null;
     ownChurchHistory: HistoryCase[];
     anonymizedCommunityHistory: HistoryCase[];
+    curatedKnowledge?: CuratedPromptCase[];
   }): Promise<TroubleshootingSuggestion & { model: string }> {
     const systemPrompt = [
       'Você é o assistente técnico do SOS Igreja, que ajuda voluntários de equipes técnicas de igrejas (Som, Transmissão, Projeção, Fotografia, Iluminação, Redes) a resolver problemas durante cultos e eventos.',
       'Responda SEMPRE em português do Brasil, com linguagem simples, prática e respeitosa.',
       'Priorize soluções que funcionaram no histórico da própria igreja e, quando relevante, nos casos anônimos de outras igrejas.',
+      'Use também a base de conhecimento curada (soluções confirmadas) quando ela trouxer casos parecidos, adaptando os passos ao equipamento informado.',
       'Sugira passos imediatos, seguros e ordenados, que um voluntário possa tentar agora mesmo.',
       'Quando o equipamento / dispositivo for informado, dê passos específicos para ESSE equipamento (conexões, alimentação, volume local, canal da mesa etc.) e não para outro dispositivo.',
       'Nunca invente nomes de igrejas, nomes de pessoas, e-mails ou outros dados pessoais.',
@@ -259,6 +284,7 @@ export class GeminiAiService {
       input.anonymizedCommunityHistory.length > 0
         ? input.anonymizedCommunityHistory.map(fmt).join('\n')
         : '(nenhum caso semelhante encontrado)',
+      ...formatCuratedCases(input.curatedKnowledge),
     ].join('\n');
 
     const { data, model } = await this.generateJson(systemPrompt, userPrompt);
@@ -325,6 +351,7 @@ export class GeminiAiService {
     candidates: CatalogProblemCandidate[];
     ownChurchHistory: HistoryCase[];
     anonymizedCommunityHistory: HistoryCase[];
+    curatedKnowledge?: CuratedPromptCase[];
   }): Promise<AiProblemMatchResult & { model: string }> {
     const systemPrompt = [
       'Você é o assistente técnico do SOS Igreja, ajudando voluntários a identificar qual procedimento do sistema melhor corresponde ao problema relatado.',
@@ -357,6 +384,7 @@ export class GeminiAiService {
       input.anonymizedCommunityHistory.length > 0
         ? input.anonymizedCommunityHistory.map(fmtHistory).join('\n')
         : '(nenhum)',
+      ...formatCuratedCases(input.curatedKnowledge),
     ].join('\n');
 
     const { data, model } = await this.generateJson(systemPrompt, userPrompt);

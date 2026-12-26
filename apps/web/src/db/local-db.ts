@@ -2,6 +2,8 @@ import {
   buildInitialCatalogPayload,
   type EquipmentDTO,
   type EquipmentCatalogDTO,
+  CURATED_WEB_KNOWLEDGE,
+  type CuratedKnowledgeCase,
   SEED_EQUIPMENT_CATALOG,
   type OccurrenceStatus,
   type OriginMode,
@@ -157,6 +159,7 @@ export class SosIgrejaDatabase extends Dexie {
   sectors!: Table<SectorDTO, string>;
   equipment!: Table<EquipmentDTO, string>;
   equipmentCatalog!: Table<EquipmentCatalogDTO, string>;
+  curatedKnowledge!: Table<CuratedKnowledgeCase, string>;
   problems!: Table<ProblemDTO, string>;
   procedures!: Table<ProcedureDTO, string>;
   occurrences!: Table<LocalOccurrence, string>;
@@ -185,6 +188,9 @@ export class SosIgrejaDatabase extends Dexie {
     });
     this.version(2).stores({
       equipmentCatalog: 'id, sectorId, slug, category, sortOrder',
+    });
+    this.version(3).stores({
+      curatedKnowledge: 'id, slug, sectorSlug, sortOrder',
     });
   }
 }
@@ -236,6 +242,7 @@ export async function ensureLocalBootstrap(
       database.sectors,
       database.equipment,
       database.equipmentCatalog,
+      database.curatedKnowledge,
       database.problems,
       database.procedures,
       database.meta,
@@ -274,6 +281,12 @@ export async function ensureLocalBootstrap(
       const equipmentCatalogCount = await database.equipmentCatalog.count();
       if (equipmentCatalogCount === 0) {
         await database.equipmentCatalog.bulkPut(SEED_EQUIPMENT_CATALOG);
+      }
+
+      // Base de conhecimento curada (soluções confirmadas) disponível offline já na primeira abertura
+      const curatedCount = await database.curatedKnowledge.count();
+      if (curatedCount === 0) {
+        await database.curatedKnowledge.bulkPut(CURATED_WEB_KNOWLEDGE);
       }
     },
   );

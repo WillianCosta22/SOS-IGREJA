@@ -489,3 +489,32 @@ export const equipmentCatalog = pgTable(
   },
   (t) => [uniqueIndex('equipment_catalog_slug_idx').on(t.slug), index('equipment_catalog_sector_idx').on(t.sectorId, t.sortOrder)],
 );
+
+// ---------- Base de conhecimento curada (0006) ----------
+export const curatedKnowledgeCases = pgTable(
+  'curated_knowledge_cases',
+  {
+    id: uuid('id').primaryKey(),
+    slug: text('slug').notNull(),
+    sectorId: uuid('sector_id')
+      .notNull()
+      .references(() => sectors.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    problemSummary: text('problem_summary').notNull(),
+    steps: jsonb('steps').$type<string[]>().notNull().default([]),
+    tips: jsonb('tips').$type<string[]>().notNull().default([]),
+    equipmentKeywords: jsonb('equipment_keywords').$type<string[]>().notNull().default([]),
+    keywords: text('keywords').notNull().default(''),
+    severity: text('severity').notNull().default('media'),
+    sourceName: text('source_name').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('curated_knowledge_cases_slug_idx').on(t.slug),
+    index('curated_knowledge_cases_sector_idx').on(t.sectorId, t.sortOrder),
+  ],
+);
